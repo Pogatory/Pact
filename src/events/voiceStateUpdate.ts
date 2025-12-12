@@ -1,0 +1,99 @@
+import { Events, VoiceState, TextChannel } from 'discord.js';
+import { logSessionStart as dbLogSessionStart, logSessionEnd, getActiveBreak, logBreakEnd } from '../database/queries';
+import { logSessionStart, scheduleSessionTimeout } from '../services/sessionService';
+import { Config } from '../types';
+import fs from 'fs';
+import path from 'path';
+
+function loadConfig(): Config {
+  const configPath = path.join(__dirname, '..', '..', 'config.json');
+  try {
+    return JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+  } catch (error) {
+    console.error('Error loading config.json:', error);
+    return { reminderDelayMinutes: 3, guilds: {} };
+  }
+}
+
+export const name = Events.VoiceStateUpdate;
+
+export async function execute(oldState: VoiceState, newState: VoiceState): Promise<void> {
+  try {
+    if (!newState.guild) return;
+
+    const config = loadConfig();
+    const guildConfig = config.guilds[newState.guild.id];
+    
+    // Skip if guild not configured
+    if (!guildConfig || !guildConfig.voiceChannelId) return;
+
+    const userId = newState.id;
+    const userName = newState.member?.user.username || 'Unknown';
+    const targetChannelId = guildConfig.voiceChannelId;
+
+    // User joined the target voice channel
+    if (!oldState.channelId && newState.channelId === targetChannelId) {
+      const sessionId = await dbLogSessionStart(userId, userName);
+      console.log(`✅ ${userName} joined focus session`);
+      
+      // Log to channel
+      await logSessionStart(newState.client, newState.guild.id, userId, userName, sessionId);
+
+      // Check if they're returning from a break
+      const activeBreak = await getActiveBreak(userId);
+      if (activeBreak) {
+        const breakEndTime = new Date(activeBreak.start_time);
+        breakEndTime.setMinutes(breakEndTime.getMinutes() + activeBreak.break_duration_minutes);
+
+        const now = new Date();
+        const returnedOnTime = now <= new Date(breakEndTime.getTime() + 4 * 60 * 1000); // 4 min grace period
+
+        await logBreakEnd(userId, returnedOnTime);
+
+        if (!returnedOnTime) {
+          const channel = newState.guild.channels.cache.get(targetChannelId) as TextChannel;
+          if (channel && channel.isTextBased()) {
+            await channel.send(`⚠️ <@${userId}> returned late from break!`);
+          }
+        }
+      }
+    }
+
+    // User left the target voice channel
+    if (oldState.channelId === targetChannelId && !newState.channelId) {
+      await logSessionEnd(userId);
+      console.log(`📤 ${userName} left focus session`);
+      
+      // Schedule timeout for session completion
+      scheduleSessionTimeout(newState.client, newState.guild.id, userId, userName);
+    }
+
+    // User switched from target channel to another channel
+    if (
+      oldState.channelId === targetChannelId &&
+      newState.channelId &&
+      newState.channelId !== targetChannelId
+    ) {
+      await logSessionEnd(userId);
+      console.log(`🔄 ${userName} switched from focus session`);
+      
+      // Schedule timeout for session completion
+      scheduleSessionTimeout(newState.client, newState.guild.id, userId, userName);
+    }
+
+    // User switched from another channel to target channel
+    if (
+      oldState.channelId &&
+      oldState.channelId !== targetChannelId &&
+      newState.channelId === targetChannelId
+    ) {
+      const sessionId = await dbLogSessionStart(userId, userName);
+      console.log(`🔄 ${userName} switched to focus session`);
+      
+      // Log to channel
+      await logSessionStart(newState.client, newState.guild.id, userId, userName, sessionId);
+    }
+  } catch (error) {
+    console.error('Error handling voice state update:', error);
+  }
+}

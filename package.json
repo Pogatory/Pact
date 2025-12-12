@@ -1,0 +1,36 @@
+{
+  "name": "pact",
+  "version": "1.0.0",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "ts-node src/index.ts",
+    "deploy": "ts-node src/deploy-commands.ts",
+    "setup:calendar": "ts-node src/utils/setupCalendar.ts",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "discord",
+    "bot",
+    "habit-tracking",
+    "productivity"
+  ],
+  "author": "",
+  "license": "ISC",
+  "description": "Discord bot for habit contract tracking with voice channel monitoring and Google Calendar integration",
+  "devDependencies": {
+    "@types/node": "^25.0.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@types/node-cron": "^3.0.11",
+    "@types/sqlite3": "^3.1.11",
+    "discord.js": "^14.25.1",
+    "dotenv": "^17.2.3",
+    "googleapis": "^168.0.0",
+    "node-cron": "^4.2.1",
+    "sqlite3": "^5.1.7"
+  }
+}

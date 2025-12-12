@@ -1,0 +1,14 @@
+{
+  "reminderDelayMinutes": 3,
+  "guilds": {
+    "EXAMPLE_GUILD_ID": {
+      "voiceChannelId": "VOICE_CHANNEL_ID",
+      "googleCalendar": {
+        "user1": {
+          "calendarId": "user1_calendar_id@group.calendar.google.com",
+          "userId": "DISCORD_USER_ID_1"
+        }
+      }
+    }
+  }
+}
