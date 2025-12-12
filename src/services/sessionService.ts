@@ -12,7 +12,7 @@ import { Config } from '../types';
 import fs from 'fs';
 import path from 'path';
 
-const sessionTimeouts = new Map<string, NodeJS.Timeout>();
+const sessionTimeouts = new Map<string, { ping?: NodeJS.Timeout; final?: NodeJS.Timeout }>();
 const sessionMessages = new Map<string, string>(); // userId -> messageId
 
 function loadConfig(): Config {
@@ -92,7 +92,7 @@ export async function logSessionStart(
 }
 
 /**
- * Handle session completion and post summary
+ * Handle session completion and update embed
  */
 export async function completeSession(
   client: Client,
@@ -151,12 +151,14 @@ export async function completeSession(
     // Clear any pending timeouts
     const timeoutKey = `${guildId}-${userId}`;
     if (sessionTimeouts.has(timeoutKey)) {
-      clearTimeout(sessionTimeouts.get(timeoutKey)!);
+      const timeouts = sessionTimeouts.get(timeoutKey)!;
+      if (timeouts.ping) clearTimeout(timeouts.ping);
+      if (timeouts.final) clearTimeout(timeouts.final);
       sessionTimeouts.delete(timeoutKey);
     }
 
-    // Post session summary
-    await postSessionSummary(client, guildId, session, duration, completionType, imageUrl);
+    // Update the session embed
+    await updateSessionEmbed(client, guildId, session, duration, completionType, imageUrl);
     
   } catch (error) {
     console.error('Error completing session:', error);
@@ -257,6 +259,101 @@ async function postSessionSummary(
 }
 
 /**
+ * Update existing session embed with completion status
+ */
+async function updateSessionEmbed(
+  client: Client,
+  guildId: string,
+  session: any,
+  duration: number,
+  completionType: 'finished' | 'stopped' | 'break' | 'timeout',
+  imageUrl?: string
+): Promise<void> {
+  try {
+    const config = loadConfig();
+    const guildConfig = config.guilds[guildId];
+    
+    if (!guildConfig?.logChannelId || !session.log_message_id) {
+      // Fallback to posting summary if no message to update
+      await postSessionSummary(client, guildId, session, duration, completionType, imageUrl);
+      return;
+    }
+
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild) return;
+
+    const logChannel = guild.channels.cache.get(guildConfig.logChannelId) as TextChannel;
+    if (!logChannel) return;
+
+    const message = await logChannel.messages.fetch(session.log_message_id);
+    if (!message) {
+      await postSessionSummary(client, guildId, session, duration, completionType, imageUrl);
+      return;
+    }
+
+    const hours = Math.floor(duration / 60);
+    const minutes = duration % 60;
+    const durationText = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+
+    let color: number;
+    let statusEmoji: string;
+    let statusText: string;
+
+    switch (completionType) {
+      case 'finished':
+        color = 0x57f287;
+        statusEmoji = '✅';
+        statusText = 'Task Completed';
+        break;
+      case 'stopped':
+        color = 0xfee75c;
+        statusEmoji = '⏹️';
+        statusText = 'Stopped (Unfinished)';
+        break;
+      case 'break':
+        color = 0x5865f2;
+        statusEmoji = '☕';
+        statusText = 'Break Time';
+        break;
+      case 'timeout':
+        color = 0xed4245;
+        statusEmoji = '⚠️';
+        statusText = 'Session Timeout';
+        break;
+      default:
+        color = 0x747f8d;
+        statusEmoji = '❓';
+        statusText = 'Unknown';
+    }
+
+    const embed = new EmbedBuilder()
+      .setColor(color)
+      .setTitle(`${statusEmoji} ${statusText}`)
+      .setDescription(`Focus session summary for <@${session.user_id}>`)
+      .addFields(
+        { name: '⏱️ Duration', value: durationText, inline: true },
+        { name: '📊 Session ID', value: `#${session.id}`, inline: true },
+        { name: '🕐 Started', value: `<t:${Math.floor(new Date(session.join_time).getTime() / 1000)}:t>`, inline: true },
+        { name: '🕐 Ended', value: `<t:${Math.floor(Date.now() / 1000)}:t>`, inline: true }
+      )
+      .setTimestamp();
+
+    if (imageUrl) {
+      embed.setImage(imageUrl);
+    }
+
+    await message.edit({ embeds: [embed], components: [] });
+    sessionMessages.delete(session.user_id);
+    
+    console.log(`✏️ Updated session embed for ${session.user_name} (${completionType})`);
+  } catch (error) {
+    console.error('Error updating session embed:', error);
+    // Fallback to posting summary
+    await postSessionSummary(client, guildId, session, duration, completionType, imageUrl);
+  }
+}
+
+/**
  * Schedule timeout for unresponsive user after leaving
  */
 export function scheduleSessionTimeout(
@@ -269,11 +366,15 @@ export function scheduleSessionTimeout(
   
   // Clear any existing timeout
   if (sessionTimeouts.has(timeoutKey)) {
-    clearTimeout(sessionTimeouts.get(timeoutKey)!);
+    const timeouts = sessionTimeouts.get(timeoutKey)!;
+    if (timeouts.ping) clearTimeout(timeouts.ping);
+    if (timeouts.final) clearTimeout(timeouts.final);
   }
 
+  const timeouts: { ping?: NodeJS.Timeout; final?: NodeJS.Timeout } = {};
+
   // Wait 1 minute, then ping user
-  const pingTimeout = setTimeout(async () => {
+  timeouts.ping = setTimeout(async () => {
     try {
       const config = loadConfig();
       const guildConfig = config.guilds[guildId];
@@ -294,18 +395,19 @@ export function scheduleSessionTimeout(
       );
 
       // Wait another 5 minutes, then mark as timeout
-      const timeoutTimeout = setTimeout(async () => {
-        await completeSession(client, guildId, userId, userName, 'timeout');
-        sessionTimeouts.delete(timeoutKey);
-      }, 5 * 60 * 1000);
-
-      sessionTimeouts.set(timeoutKey, timeoutTimeout);
+      const storedTimeouts = sessionTimeouts.get(timeoutKey);
+      if (storedTimeouts) {
+        storedTimeouts.final = setTimeout(async () => {
+          await completeSession(client, guildId, userId, userName, 'timeout');
+          sessionTimeouts.delete(timeoutKey);
+        }, 5 * 60 * 1000);
+      }
     } catch (error) {
       console.error('Error handling session timeout:', error);
     }
   }, 60 * 1000); // 1 minute
 
-  sessionTimeouts.set(timeoutKey, pingTimeout);
+  sessionTimeouts.set(timeoutKey, timeouts);
 }
 
 /**
@@ -314,7 +416,9 @@ export function scheduleSessionTimeout(
 export function cancelSessionTimeout(guildId: string, userId: string): void {
   const timeoutKey = `${guildId}-${userId}`;
   if (sessionTimeouts.has(timeoutKey)) {
-    clearTimeout(sessionTimeouts.get(timeoutKey)!);
+    const timeouts = sessionTimeouts.get(timeoutKey)!;
+    if (timeouts.ping) clearTimeout(timeouts.ping);
+    if (timeouts.final) clearTimeout(timeouts.final);
     sessionTimeouts.delete(timeoutKey);
   }
 }

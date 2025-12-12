@@ -27,7 +27,7 @@ export function logSessionEnd(userId: string): Promise<number> {
            duration_minutes = CAST((julianday(?) - julianday(join_time)) * 24 * 60 AS INTEGER)
        WHERE id = (
          SELECT id FROM sessions 
-         WHERE user_id = ? AND leave_time IS NULL 
+         WHERE user_id = ? AND leave_time IS NULL AND completion_type IS NOT NULL
          ORDER BY join_time DESC 
          LIMIT 1
        )`,

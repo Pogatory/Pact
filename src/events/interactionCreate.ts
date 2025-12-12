@@ -1,4 +1,4 @@
-import { Events, Interaction } from 'discord.js';
+import { Events, Interaction, ActionRowBuilder, StringSelectMenuBuilder } from 'discord.js';
 import { handleBreakSelection } from '../services/breakService';
 import { completeSession, cancelSessionTimeout } from '../services/sessionService';
 import { getDb } from '../database/db';
@@ -33,6 +33,11 @@ export async function execute(interaction: Interaction): Promise<void> {
     // Handle break duration selection
     if (interaction.customId === 'break_duration') {
       await handleBreakSelection(interaction);
+    }
+  } else if (interaction.isModalSubmit()) {
+    // Handle custom break modal
+    if (interaction.customId === 'custom_break_modal') {
+      await handleCustomBreakModal(interaction);
     }
   } else if (interaction.isButton()) {
     // Handle session completion buttons
@@ -113,10 +118,52 @@ async function handleSessionButton(interaction: any): Promise<void> {
         ephemeral: false,
       });
     } else if (action === 'break') {
-      // Redirect to /break command
+      // Calculate focus duration from session
+      const focusDuration = Math.floor((Date.now() - new Date(session.join_time).getTime()) / (1000 * 60));
+      const shortBreak = Math.max(1, Math.floor(focusDuration * 0.2));
+      const longBreak = Math.max(2, Math.floor(focusDuration * 0.6));
+
+      // Build options array, avoiding duplicates
+      const options = [];
+      
+      // Add short break if valid
+      if (shortBreak > 0) {
+        options.push({
+          label: `Short Break (${shortBreak} min)`,
+          description: '20% of your focus time (Flowmodoro)',
+          value: `short_${shortBreak}`,
+        });
+      }
+      
+      // Add long break if different from short break
+      if (longBreak > 0 && longBreak !== shortBreak) {
+        options.push({
+          label: `Long Break (${longBreak} min)`,
+          description: '60% of your focus time (Flowmodoro)',
+          value: `long_${longBreak}`,
+        });
+      }
+      
+      // Always add custom option
+      options.push({
+        label: 'Custom Duration',
+        description: 'Choose your own break time',
+        value: 'custom',
+      });
+
+      // Show Flowmodoro break options directly
+      const row = new ActionRowBuilder<StringSelectMenuBuilder>()
+        .addComponents(
+          new StringSelectMenuBuilder()
+            .setCustomId('break_duration')
+            .setPlaceholder('Select break duration')
+            .addOptions(options)
+        );
+
       await interaction.reply({
-        content: '☕ Use the `/break` command to start a break and choose duration!',
-        ephemeral: true,
+        content: `☕ **Break Time!**\n\nYou focused for **${focusDuration} minutes**. Choose your break duration:`,
+        components: [row],
+        ephemeral: false,
       });
     }
   } catch (error) {
@@ -125,5 +172,84 @@ async function handleSessionButton(interaction: any): Promise<void> {
       content: '❌ An error occurred.',
       ephemeral: true,
     });
+  }
+}
+
+async function handleCustomBreakModal(interaction: any): Promise<void> {
+  try {
+    const breakMinutes = parseInt(interaction.fields.getTextInputValue('break_minutes'));
+
+    if (isNaN(breakMinutes) || breakMinutes <= 0 || breakMinutes > 999) {
+      await interaction.reply({
+        content: '❌ Please enter a valid number between 1 and 999 minutes.',
+        ephemeral: true,
+      });
+      return;
+    }
+
+    const userId = interaction.user.id;
+    const userName = interaction.user.username;
+
+    // Get active session
+    const db = getDb();
+    const session: any = await new Promise((resolve, reject) => {
+      db.get(
+        'SELECT * FROM sessions WHERE user_id = ? AND leave_time IS NULL ORDER BY join_time DESC LIMIT 1',
+        [userId],
+        (err, row) => {
+          if (err) reject(err);
+          else resolve(row);
+        }
+      );
+    });
+
+    if (!session) {
+      await interaction.reply({
+        content: '❌ No active session found!',
+        ephemeral: true,
+      });
+      return;
+    }
+
+    const focusDuration = Math.floor((Date.now() - new Date(session.join_time).getTime()) / (1000 * 60));
+
+    // Import required functions
+    const { logBreakStart, logSessionEnd } = require('../database/queries');
+    const { EmbedBuilder } = require('discord.js');
+
+    // Log the break start
+    await logBreakStart(userId, userName, focusDuration, breakMinutes, 'custom');
+
+    // End the current session with 'break' completion type
+    await logSessionEnd(userId);
+
+    const breakEndTime = new Date();
+    breakEndTime.setMinutes(breakEndTime.getMinutes() + breakMinutes);
+
+    const embed = new EmbedBuilder()
+      .setColor(0x5865f2)
+      .setTitle('☕ Break Started')
+      .setDescription(`Enjoy your custom break!`)
+      .addFields(
+        { name: '⏱️ Focus Duration', value: `${focusDuration} minutes`, inline: true },
+        { name: '☕ Break Duration', value: `${breakMinutes} minutes`, inline: true },
+        { name: '⏰ Return By', value: `<t:${Math.floor(breakEndTime.getTime() / 1000)}:t>`, inline: true }
+      )
+      .setFooter({ text: 'Return to the voice channel before time runs out!' })
+      .setTimestamp();
+
+    await interaction.reply({
+      embeds: [embed],
+      ephemeral: false,
+    });
+
+  } catch (error) {
+    console.error('Error handling custom break modal:', error);
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({
+        content: '❌ An error occurred while starting your break.',
+        ephemeral: true,
+      });
+    }
   }
 }

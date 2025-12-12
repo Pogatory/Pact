@@ -1,5 +1,5 @@
 import { Events, VoiceState, TextChannel } from 'discord.js';
-import { logSessionStart as dbLogSessionStart, logSessionEnd, getActiveBreak, logBreakEnd } from '../database/queries';
+import { logSessionStart as dbLogSessionStart, logSessionEnd, getActiveBreak, logBreakEnd, getActiveSession } from '../database/queries';
 import { logSessionStart, scheduleSessionTimeout } from '../services/sessionService';
 import { Config } from '../types';
 import fs from 'fs';
@@ -33,11 +33,22 @@ export async function execute(oldState: VoiceState, newState: VoiceState): Promi
 
     // User joined the target voice channel
     if (!oldState.channelId && newState.channelId === targetChannelId) {
-      const sessionId = await dbLogSessionStart(userId, userName);
-      console.log(`✅ ${userName} joined focus session`);
+      // Check if they have an active session (rejoining within timeout period)
+      const existingSession = await getActiveSession(userId);
       
-      // Log to channel
-      await logSessionStart(newState.client, newState.guild.id, userId, userName, sessionId);
+      if (existingSession) {
+        // Rejoining existing session - cancel timeout
+        const { cancelSessionTimeout } = require('../services/sessionService');
+        cancelSessionTimeout(newState.guild.id, userId);
+        console.log(`🔄 ${userName} rejoined existing session`);
+      } else {
+        // New session
+        const sessionId = await dbLogSessionStart(userId, userName);
+        console.log(`✅ ${userName} joined focus session`);
+        
+        // Log to channel
+        await logSessionStart(newState.client, newState.guild.id, userId, userName, sessionId);
+      }
 
       // Check if they're returning from a break
       const activeBreak = await getActiveBreak(userId);
@@ -61,11 +72,14 @@ export async function execute(oldState: VoiceState, newState: VoiceState): Promi
 
     // User left the target voice channel
     if (oldState.channelId === targetChannelId && !newState.channelId) {
-      await logSessionEnd(userId);
       console.log(`📤 ${userName} left focus session`);
       
-      // Schedule timeout for session completion
-      scheduleSessionTimeout(newState.client, newState.guild.id, userId, userName);
+      // Check if they're on break - don't schedule timeout if on break
+      const activeBreak = await getActiveBreak(userId);
+      if (!activeBreak) {
+        // Only schedule timeout if not on break
+        scheduleSessionTimeout(newState.client, newState.guild.id, userId, userName);
+      }
     }
 
     // User switched from target channel to another channel
@@ -74,11 +88,13 @@ export async function execute(oldState: VoiceState, newState: VoiceState): Promi
       newState.channelId &&
       newState.channelId !== targetChannelId
     ) {
-      await logSessionEnd(userId);
       console.log(`🔄 ${userName} switched from focus session`);
       
-      // Schedule timeout for session completion
-      scheduleSessionTimeout(newState.client, newState.guild.id, userId, userName);
+      // Check if they're on break
+      const activeBreak = await getActiveBreak(userId);
+      if (!activeBreak) {
+        scheduleSessionTimeout(newState.client, newState.guild.id, userId, userName);
+      }
     }
 
     // User switched from another channel to target channel
@@ -87,11 +103,22 @@ export async function execute(oldState: VoiceState, newState: VoiceState): Promi
       oldState.channelId !== targetChannelId &&
       newState.channelId === targetChannelId
     ) {
-      const sessionId = await dbLogSessionStart(userId, userName);
-      console.log(`🔄 ${userName} switched to focus session`);
+      // Check if they have an active session
+      const existingSession = await getActiveSession(userId);
       
-      // Log to channel
-      await logSessionStart(newState.client, newState.guild.id, userId, userName, sessionId);
+      if (existingSession) {
+        // Rejoining existing session
+        const { cancelSessionTimeout } = require('../services/sessionService');
+        cancelSessionTimeout(newState.guild.id, userId);
+        console.log(`🔄 ${userName} switched back to existing session`);
+      } else {
+        // New session
+        const sessionId = await dbLogSessionStart(userId, userName);
+        console.log(`🔄 ${userName} switched to focus session`);
+        
+        // Log to channel
+        await logSessionStart(newState.client, newState.guild.id, userId, userName, sessionId);
+      }
     }
   } catch (error) {
     console.error('Error handling voice state update:', error);
