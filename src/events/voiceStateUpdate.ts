@@ -1,6 +1,7 @@
 import { Events, VoiceState, TextChannel } from 'discord.js';
 import { logSessionStart as dbLogSessionStart, logSessionEnd, getActiveBreak, logBreakEnd, getActiveSession } from '../database/queries';
 import { logSessionStart, scheduleSessionTimeout } from '../services/sessionService';
+import { findCurrentOrUpcomingTask } from '../utils/taskUtils';
 import { Config } from '../types';
 import fs from 'fs';
 import path from 'path';
@@ -45,6 +46,24 @@ export async function execute(oldState: VoiceState, newState: VoiceState): Promi
         // New session
         const sessionId = await dbLogSessionStart(userId, userName);
         console.log(`✅ ${userName} joined focus session`);
+        
+        // Try to auto-associate with current or upcoming calendar task
+        const task = await findCurrentOrUpcomingTask(newState.guild.id, userId);
+        if (task) {
+          const { getDb } = require('../database/db');
+          const db = getDb();
+          await new Promise((resolve, reject) => {
+            db.run(
+              'UPDATE sessions SET task_id = ?, task_name = ?, task_start_time = ? WHERE id = ?',
+              [task.id, task.name, task.startTime, sessionId],
+              (err: Error) => {
+                if (err) reject(err);
+                else resolve(null);
+              }
+            );
+          });
+          console.log(`📋 Auto-linked session to task: ${task.name}`);
+        }
         
         // Log to channel
         await logSessionStart(newState.client, newState.guild.id, userId, userName, sessionId);

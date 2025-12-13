@@ -27,6 +27,9 @@ function createTables(): void {
         leave_time DATETIME,
         duration_minutes INTEGER,
         task_description TEXT,
+        task_id TEXT,
+        task_name TEXT,
+        task_start_time DATETIME,
         completed BOOLEAN DEFAULT 0,
         completion_type TEXT,
         completion_image_url TEXT,
@@ -73,6 +76,19 @@ function createTables(): void {
         total_breaks INTEGER DEFAULT 0,
         strikes INTEGER DEFAULT 0,
         last_updated DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    // User settings table - for daily summaries and preferences
+    db.run(`
+      CREATE TABLE IF NOT EXISTS user_settings (
+        user_id TEXT PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        daily_summary_time TEXT,
+        daily_summary_channel_id TEXT,
+        timezone TEXT DEFAULT 'UTC',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     `);
 

@@ -1,4 +1,21 @@
 // Utility functions for break time calculations
+import { Config } from '../types';
+import fs from 'fs';
+import path from 'path';
+
+/**
+ * Load configuration from config.json
+ */
+export function loadConfig(): Config {
+  const configPath = path.join(__dirname, '..', '..', 'config.json');
+  try {
+    const configData = fs.readFileSync(configPath, 'utf-8');
+    return JSON.parse(configData);
+  } catch (error) {
+    console.error('Error loading config:', error);
+    return { reminderDelayMinutes: 4, guilds: {} };
+  }
+}
 
 /**
  * Calculate short break duration (20% of focus time)

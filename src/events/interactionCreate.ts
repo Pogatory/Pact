@@ -33,6 +33,8 @@ export async function execute(interaction: Interaction): Promise<void> {
     // Handle break duration selection
     if (interaction.customId === 'break_duration') {
       await handleBreakSelection(interaction);
+    } else if (interaction.customId === 'select_task') {
+      await handleTaskSelection(interaction);
     }
   } else if (interaction.isModalSubmit()) {
     // Handle custom break modal
@@ -248,6 +250,111 @@ async function handleCustomBreakModal(interaction: any): Promise<void> {
     if (!interaction.replied && !interaction.deferred) {
       await interaction.reply({
         content: '❌ An error occurred while starting your break.',
+        ephemeral: true,
+      });
+    }
+  }
+}
+
+async function handleTaskSelection(interaction: any): Promise<void> {
+  try {
+    const userId = interaction.user.id;
+    const selectedValue = interaction.values[0];
+    
+    // Parse value: "eventId|taskName|startTime"
+    const [taskId, taskName, taskStartTime] = selectedValue.split('|');
+
+    // Update active session with task info
+    const db = getDb();
+    const session: any = await new Promise((resolve, reject) => {
+      db.get(
+        'SELECT * FROM sessions WHERE user_id = ? AND leave_time IS NULL',
+        [userId],
+        (err, row) => {
+          if (err) reject(err);
+          else resolve(row);
+        }
+      );
+    });
+
+    if (!session) {
+      await interaction.update({
+        content: '❌ No active session found!',
+        components: [],
+      });
+      return;
+    }
+
+    await new Promise((resolve, reject) => {
+      db.run(
+        `UPDATE sessions 
+         SET task_id = ?, task_name = ?, task_start_time = ?
+         WHERE id = ?`,
+        [taskId, taskName, taskStartTime, session.id],
+        (err) => {
+          if (err) reject(err);
+          else resolve(null);
+        }
+      );
+    });
+
+    const startTime = new Date(taskStartTime);
+    const timeStr = startTime.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+
+    await interaction.update({
+      content: `✅ **Task Linked!**\n\nYour session is now associated with:\n📋 **${taskName}**\n🕐 Scheduled for ${timeStr}`,
+      components: [],
+    });
+
+    // Update the session message to show the task
+    if (session.log_message_id && interaction.guildId) {
+      try {
+        const { loadConfig } = require('../utils/timeUtils');
+        const config = loadConfig();
+        const guildConfig = config.guilds[interaction.guildId];
+        
+        if (guildConfig?.logChannelId) {
+          const logChannel = interaction.guild.channels.cache.get(guildConfig.logChannelId);
+          if (logChannel && 'messages' in logChannel) {
+            const message = await logChannel.messages.fetch(session.log_message_id);
+            if (message && message.embeds[0]) {
+              const { EmbedBuilder } = require('discord.js');
+              const embed = EmbedBuilder.from(message.embeds[0]);
+              
+              // Update or add task field
+              const existingFields = embed.data.fields || [];
+              const taskFieldIndex = existingFields.findIndex((f: any) => f.name === '📋 Current Task');
+              
+              if (taskFieldIndex >= 0) {
+                existingFields[taskFieldIndex] = {
+                  name: '📋 Current Task',
+                  value: `${taskName} (${timeStr})`,
+                  inline: false
+                };
+              } else {
+                existingFields.push({
+                  name: '📋 Current Task',
+                  value: `${taskName} (${timeStr})`,
+                  inline: false
+                });
+              }
+              
+              embed.setFields(existingFields);
+              await message.edit({ embeds: [embed] });
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Error updating session message:', error);
+      }
+    }
+
+    console.log(`📋 Linked session for ${interaction.user.username} to task: ${taskName}`);
+  } catch (error) {
+    console.error('Error handling task selection:', error);
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({
+        content: '❌ An error occurred while linking the task.',
         ephemeral: true,
       });
     }

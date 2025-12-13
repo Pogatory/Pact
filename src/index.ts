@@ -61,9 +61,12 @@ for (const file of eventFiles) {
 // Initialize database
 initDatabase();
 
-// Start calendar monitoring when ready
+// Start calendar monitoring and daily summaries when ready
 client.once('ready', () => {
   startCalendarMonitoring(client);
+  
+  const { startDailySummaryScheduler } = require('./services/summaryService');
+  startDailySummaryScheduler(client);
 });
 
 // Login

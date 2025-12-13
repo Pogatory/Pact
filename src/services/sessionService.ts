@@ -47,6 +47,15 @@ export async function logSessionStart(
     const logChannel = guild.channels.cache.get(guildConfig.logChannelId) as TextChannel;
     if (!logChannel || !logChannel.isTextBased()) return;
 
+    // Get session data including task info
+    const db = getDb();
+    const session: any = await new Promise((resolve, reject) => {
+      db.get('SELECT * FROM sessions WHERE id = ?', [sessionId], (err, row) => {
+        if (err) reject(err);
+        else resolve(row);
+      });
+    });
+
     const embed = new EmbedBuilder()
       .setColor(0x5865f2)
       .setAuthor({ name: `${userName} started a focus session`, iconURL: `https://cdn.discordapp.com/avatars/${userId}/avatar.png` })
@@ -57,6 +66,16 @@ export async function logSessionStart(
       )
       .setTimestamp()
       .setFooter({ text: 'Use the buttons below when you finish or need a break' });
+
+    // Add task field if linked
+    if (session?.task_name) {
+      const taskTime = session.task_start_time ? new Date(session.task_start_time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : '';
+      embed.addFields({
+        name: '📋 Current Task',
+        value: `${session.task_name}${taskTime ? ` (${taskTime})` : ''}`,
+        inline: false
+      });
+    }
 
     const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder()
@@ -82,7 +101,6 @@ export async function logSessionStart(
     sessionMessages.set(userId, message.id);
     
     // Update database with message ID
-    const db = getDb();
     db.run('UPDATE sessions SET log_message_id = ? WHERE id = ?', [message.id, sessionId]);
     
     console.log(`📋 Logged session start for ${userName} (ID: ${sessionId})`);
