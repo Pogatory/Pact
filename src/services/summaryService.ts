@@ -106,9 +106,6 @@ async function sendDailySummary(client: Client, userSettings: any): Promise<void
     });
 
     // Calculate statistics
-    const completedTasks = sessions.filter(s => s.completion_type === 'finished');
-    const unfinishedTasks = sessions.filter(s => s.completion_type === 'stopped');
-    const timedOutSessions = sessions.filter(s => s.completion_type === 'timeout');
     const totalFocusMinutes = sessions.reduce((sum, s) => sum + (s.duration_minutes || 0), 0);
     const totalBreakMinutes = breaks.reduce((sum, b) => sum + (b.break_duration_minutes || 0), 0);
 
@@ -116,10 +113,8 @@ async function sendDailySummary(client: Client, userSettings: any): Promise<void
     const config = loadConfig();
     const guildConfig = config.guilds[guildId];
     let allCalendarEvents: any[] = [];
-    let completedOnTime: any[] = [];
-    let completedLate: any[] = [];
-    let unfinishedOnTime: any[] = [];
-    let unfinishedLate: any[] = [];
+    let completedTasks: any[] = [];
+    let unfinishedTasks: any[] = [];
     let missedTasks: any[] = [];
 
     if (guildConfig?.googleCalendar) {
@@ -179,14 +174,10 @@ async function sendDailySummary(client: Client, userSettings: any): Promise<void
             isLate: isLate,
           };
 
-          if (anyCompleted && isLate) {
-            completedLate.push(taskInfo);
-          } else if (anyCompleted && !isLate) {
-            completedOnTime.push(taskInfo);
-          } else if (!anyCompleted && isLate) {
-            unfinishedLate.push(taskInfo);
-          } else if (!anyCompleted && !isLate) {
-            unfinishedOnTime.push(taskInfo);
+          if (anyCompleted) {
+            completedTasks.push(taskInfo);
+          } else {
+            unfinishedTasks.push(taskInfo);
           }
         }
       }
@@ -211,40 +202,25 @@ async function sendDailySummary(client: Client, userSettings: any): Promise<void
       )
       .setTimestamp();
 
-    // Completed on time
-    if (completedOnTime.length > 0) {
-      const taskList = completedOnTime
+    // Completed tasks
+    if (completedTasks.length > 0) {
+      const taskList = completedTasks
         .slice(0, 5)
-        .map(t => `✅ ${t.summary} (${t.duration}m)`)
-        .join('\n');
-      embed.addFields({ name: `Completed On Time (${completedOnTime.length})`, value: taskList, inline: false });
+        .map(
+          (t) =>
+            `✅ ${t.summary} (${t.duration}m${t.isLate ? ", Late ⚠️" : ""})`
+        )
+        .join("\n");
+      embed.addFields({ name: `Completed Tasks (${completedTasks.length})`, value: taskList, inline: false });
     }
 
-    // Completed late
-    if (completedLate.length > 0) {
-      const taskList = completedLate
+    // Unfinished tasks
+    if (unfinishedTasks.length > 0) {
+      const taskList = unfinishedTasks
         .slice(0, 5)
-        .map(t => `✅ ${t.summary} (${t.duration}m) ⚠️`)
-        .join('\n');
-      embed.addFields({ name: `Completed Late (${completedLate.length})`, value: taskList, inline: false });
-    }
-
-    // Unfinished on time
-    if (unfinishedOnTime.length > 0) {
-      const taskList = unfinishedOnTime
-        .slice(0, 5)
-        .map(t => `⏹️ ${t.summary} (${t.duration}m)`)
-        .join('\n');
-      embed.addFields({ name: `Started but Unfinished (${unfinishedOnTime.length})`, value: taskList, inline: false });
-    }
-
-    // Unfinished late
-    if (unfinishedLate.length > 0) {
-      const taskList = unfinishedLate
-        .slice(0, 5)
-        .map(t => `⏹️ ${t.summary} (${t.duration}m) ⚠️`)
-        .join('\n');
-      embed.addFields({ name: `Started Late & Unfinished (${unfinishedLate.length})`, value: taskList, inline: false });
+        .map(t => `⏹️ ${t.summary} (${t.duration}m${t.isLate ? ", Late ⚠️" : ""})`)
+        .join("\n");
+      embed.addFields({ name: `Unfinished Tasks (${unfinishedTasks.length})`, value: taskList, inline: false });
     }
 
     // Missed tasks (never joined)

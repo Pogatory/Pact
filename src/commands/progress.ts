@@ -192,7 +192,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         const minutes = t.totalDuration % 60;
         const timeStr = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
         const taskName = t.name.length > 20 ? t.name.substring(0, 17) + '...' : t.name;
-        return `✅ ${taskName} (${timeStr})${t.late ? ' ⚠️' : ''}`;
+        return `✅ ${taskName} (${timeStr})${t.late ? ' (Late ⚠️)' : ''}`;
       }).join('\n');
       
       embed.addFields({
@@ -210,7 +210,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         const minutes = t.totalDuration % 60;
         const timeStr = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
         const taskName = t.name.length > 20 ? t.name.substring(0, 17) + '...' : t.name;
-        return `⏸️ ${taskName} (${timeStr})${t.late ? ' ⚠️' : ''}`;
+        return `⏸️ ${taskName} (${timeStr})${t.late ? ' (Late ⚠️)' : ''}`;
       }).join('\n');
       
       embed.addFields({
