@@ -14,6 +14,7 @@ import path from 'path';
 
 const sessionTimeouts = new Map<string, { ping?: NodeJS.Timeout; final?: NodeJS.Timeout }>();
 const sessionMessages = new Map<string, string>(); // userId -> messageId
+const breakTimeouts = new Map<string, { reminder?: NodeJS.Timeout; timeout?: NodeJS.Timeout }>(); // userId -> break timers
 
 function loadConfig(): Config {
   const configPath = path.join(__dirname, '..', '..', 'config.json');
@@ -62,7 +63,8 @@ export async function logSessionStart(
       .setDescription(`<@${userId}> joined the focus channel`)
       .addFields(
         { name: '⏱️ Started', value: `<t:${Math.floor(Date.now() / 1000)}:R>`, inline: true },
-        { name: '📊 Session ID', value: `#${sessionId}`, inline: true }
+        { name: '📊 Session ID', value: `#${sessionId}`, inline: true },
+        { name: '☕ Break Status', value: 'Not on break', inline: true }
       )
       .setTimestamp()
       .setFooter({ text: 'Use the buttons below when you finish or need a break' });
@@ -356,6 +358,16 @@ async function updateSessionEmbed(
       )
       .setTimestamp();
 
+    // Add task field if session had a linked task
+    if (session.task_name) {
+      const taskTime = session.task_start_time ? new Date(session.task_start_time).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : '';
+      embed.addFields({
+        name: '📋 Task',
+        value: `${session.task_name}${taskTime ? ` (${taskTime})` : ''}`,
+        inline: false
+      });
+    }
+
     if (imageUrl) {
       embed.setImage(imageUrl);
     }
@@ -394,6 +406,16 @@ export function scheduleSessionTimeout(
   // Wait 1 minute, then ping user
   timeouts.ping = setTimeout(async () => {
     try {
+      // Check if session still active before sending ping
+      const { getActiveSession } = require('../database/queries');
+      const activeSession = await getActiveSession(userId);
+      
+      if (!activeSession) {
+        // Session already ended, clear timeout
+        sessionTimeouts.delete(timeoutKey);
+        return;
+      }
+
       const config = loadConfig();
       const guildConfig = config.guilds[guildId];
       
@@ -416,6 +438,15 @@ export function scheduleSessionTimeout(
       const storedTimeouts = sessionTimeouts.get(timeoutKey);
       if (storedTimeouts) {
         storedTimeouts.final = setTimeout(async () => {
+          // Check again if session still active before timing out
+          const stillActive = await getActiveSession(userId);
+          
+          if (!stillActive) {
+            // Session already ended, clear timeout
+            sessionTimeouts.delete(timeoutKey);
+            return;
+          }
+
           await completeSession(client, guildId, userId, userName, 'timeout');
           sessionTimeouts.delete(timeoutKey);
         }, 5 * 60 * 1000);
@@ -438,5 +469,226 @@ export function cancelSessionTimeout(guildId: string, userId: string): void {
     if (timeouts.ping) clearTimeout(timeouts.ping);
     if (timeouts.final) clearTimeout(timeouts.final);
     sessionTimeouts.delete(timeoutKey);
+  }
+}
+
+/**
+ * Update session embed to show break status
+ */
+export async function updateBreakStatus(
+  client: Client,
+  guildId: string,
+  userId: string,
+  breakDuration: number,
+  breakEndTime: Date
+): Promise<void> {
+  try {
+    const config = loadConfig();
+    const guildConfig = config.guilds[guildId];
+    
+    if (!guildConfig?.logChannelId) return;
+
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild) return;
+
+    const logChannel = guild.channels.cache.get(guildConfig.logChannelId) as TextChannel;
+    if (!logChannel) return;
+
+    const messageId = sessionMessages.get(userId);
+    if (!messageId) return;
+
+    try {
+      const message = await logChannel.messages.fetch(messageId);
+      const embed = message.embeds[0];
+      if (!embed) return;
+
+      const updatedEmbed = EmbedBuilder.from(embed);
+      
+      // Update break status field
+      const fields = updatedEmbed.data.fields || [];
+      const breakFieldIndex = fields.findIndex(f => f.name === '☕ Break Status');
+      
+      if (breakFieldIndex !== -1) {
+        fields[breakFieldIndex] = {
+          name: '☕ Break Status',
+          value: `On break (${breakDuration}m) - Return by <t:${Math.floor(breakEndTime.getTime() / 1000)}:t>`,
+          inline: true
+        };
+        updatedEmbed.setFields(fields);
+      }
+
+      await message.edit({ embeds: [updatedEmbed] });
+    } catch (error) {
+      console.error('Error updating break status:', error);
+    }
+  } catch (error) {
+    console.error('Error in updateBreakStatus:', error);
+  }
+}
+
+/**
+ * Schedule break end reminder and timeout
+ */
+export function scheduleBreakEnd(
+  client: Client,
+  guildId: string,
+  userId: string,
+  userName: string,
+  breakDuration: number
+): void {
+  const breakKey = `${guildId}-${userId}`;
+  
+  // Clear any existing break timers
+  if (breakTimeouts.has(breakKey)) {
+    const timers = breakTimeouts.get(breakKey)!;
+    if (timers.reminder) clearTimeout(timers.reminder);
+    if (timers.timeout) clearTimeout(timers.timeout);
+  }
+
+  const timers: { reminder?: NodeJS.Timeout; timeout?: NodeJS.Timeout } = {};
+
+  // Ping when break ends
+  timers.reminder = setTimeout(async () => {
+    try {
+      const config = loadConfig();
+      const guildConfig = config.guilds[guildId];
+      
+      if (!guildConfig?.logChannelId) return;
+
+      const guild = client.guilds.cache.get(guildId);
+      if (!guild) return;
+
+      const logChannel = guild.channels.cache.get(guildConfig.logChannelId) as TextChannel;
+      if (!logChannel) return;
+
+      // Check if user is back
+      const member = guild.members.cache.get(userId);
+      const voiceChannel = member?.voice.channel;
+
+      if (!voiceChannel || voiceChannel.id !== guildConfig.voiceChannelId) {
+        await logChannel.send(`⏰ <@${userId}> Your break time is up! Please return to the focus channel.`);
+      } else {
+        // User already back, update break status to show they're back
+        const messageId = sessionMessages.get(userId);
+        if (messageId) {
+          try {
+            const message = await logChannel.messages.fetch(messageId);
+            const embed = message.embeds[0];
+            if (embed) {
+              const updatedEmbed = EmbedBuilder.from(embed);
+              const fields = updatedEmbed.data.fields || [];
+              const breakFieldIndex = fields.findIndex(f => f.name === '☕ Break Status');
+              
+              if (breakFieldIndex !== -1) {
+                fields[breakFieldIndex] = {
+                  name: '☕ Break Status',
+                  value: 'Not on break',
+                  inline: true
+                };
+                updatedEmbed.setFields(fields);
+                await message.edit({ embeds: [updatedEmbed] });
+              }
+            }
+          } catch (error) {
+            console.error('Error updating break status after return:', error);
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Error in break reminder:', error);
+    }
+  }, breakDuration * 60 * 1000);
+
+  // Timeout 5 minutes after break ends
+  timers.timeout = setTimeout(async () => {
+    try {
+      const config = loadConfig();
+      const guildConfig = config.guilds[guildId];
+      
+      if (!guildConfig?.logChannelId) return;
+
+      const guild = client.guilds.cache.get(guildId);
+      if (!guild) return;
+
+      const logChannel = guild.channels.cache.get(guildConfig.logChannelId) as TextChannel;
+      if (!logChannel) return;
+
+      // Check if user is back
+      const member = guild.members.cache.get(userId);
+      const voiceChannel = member?.voice.channel;
+
+      if (!voiceChannel || voiceChannel.id !== guildConfig.voiceChannelId) {
+        // User didn't return - end session as timeout
+        await logChannel.send(`⚠️ <@${userId}> did not return from break. Session timed out.`);
+        await completeSession(client, guildId, userId, userName, 'timeout');
+        breakTimeouts.delete(breakKey);
+      }
+    } catch (error) {
+      console.error('Error in break timeout:', error);
+    }
+  }, (breakDuration + 5) * 60 * 1000);
+
+  breakTimeouts.set(breakKey, timers);
+}
+
+/**
+ * Cancel break timers (user returned)
+ */
+export function cancelBreakTimeout(guildId: string, userId: string): void {
+  const breakKey = `${guildId}-${userId}`;
+  if (breakTimeouts.has(breakKey)) {
+    const timers = breakTimeouts.get(breakKey)!;
+    if (timers.reminder) clearTimeout(timers.reminder);
+    if (timers.timeout) clearTimeout(timers.timeout);
+    breakTimeouts.delete(breakKey);
+  }
+}
+
+/**
+ * Clear break status on embed when user returns
+ */
+export async function clearBreakStatus(
+  client: Client,
+  guildId: string,
+  userId: string
+): Promise<void> {
+  try {
+    const config = loadConfig();
+    const guildConfig = config.guilds[guildId];
+    
+    if (!guildConfig?.logChannelId) return;
+
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild) return;
+
+    const logChannel = guild.channels.cache.get(guildConfig.logChannelId) as TextChannel;
+    if (!logChannel) return;
+
+    const messageId = sessionMessages.get(userId);
+    if (!messageId) return;
+
+    try {
+      const message = await logChannel.messages.fetch(messageId);
+      const embed = message.embeds[0];
+      if (!embed) return;
+
+      const updatedEmbed = EmbedBuilder.from(embed);
+      const fields = updatedEmbed.data.fields || [];
+      const breakFieldIndex = fields.findIndex(f => f.name === '☕ Break Status');
+      
+      if (breakFieldIndex !== -1) {
+        fields[breakFieldIndex] = {
+          name: '☕ Break Status',
+          value: 'Not on break',
+          inline: true
+        };
+        updatedEmbed.setFields(fields);
+        await message.edit({ embeds: [updatedEmbed] });
+      }
+    } catch (error) {
+      console.error('Error clearing break status:', error);
+    }
+  } catch (error) {
+    console.error('Error in clearBreakStatus:', error);
   }
 }

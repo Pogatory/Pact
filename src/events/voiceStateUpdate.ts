@@ -76,16 +76,16 @@ export async function execute(oldState: VoiceState, newState: VoiceState): Promi
         breakEndTime.setMinutes(breakEndTime.getMinutes() + activeBreak.break_duration_minutes);
 
         const now = new Date();
-        const returnedOnTime = now <= new Date(breakEndTime.getTime() + 4 * 60 * 1000); // 4 min grace period
+        const returnedOnTime = now <= new Date(breakEndTime.getTime() + 5 * 60 * 1000); // 5 min grace period
 
         await logBreakEnd(userId, returnedOnTime);
 
-        if (!returnedOnTime) {
-          const channel = newState.guild.channels.cache.get(targetChannelId) as TextChannel;
-          if (channel && channel.isTextBased()) {
-            await channel.send(`⚠️ <@${userId}> returned late from break!`);
-          }
-        }
+        // Cancel break timers since user returned
+        const { cancelBreakTimeout, clearBreakStatus } = require('../services/sessionService');
+        cancelBreakTimeout(newState.guild.id, userId);
+        await clearBreakStatus(newState.client, newState.guild.id, userId);
+
+        // No late message - either they're on time (within 5 min) or session will timeout
       }
     }
 

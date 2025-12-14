@@ -18,10 +18,12 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
+    // Defer reply immediately to prevent timeout
+    await interaction.deferReply({ ephemeral: false });
+
     if (!interaction.guildId) {
-      await interaction.reply({
+      await interaction.editReply({
         content: '❌ This command can only be used in a server!',
-        ephemeral: true,
       });
       return;
     }
@@ -33,9 +35,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const activeSession = await getActiveSession(userId);
 
     if (!activeSession) {
-      await interaction.reply({
+      await interaction.editReply({
         content: '❌ You don\'t have an active focus session to finish.',
-        ephemeral: true,
       });
       return;
     }
@@ -46,9 +47,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     if (attachment) {
       // Validate it's an image
       if (!attachment.contentType?.startsWith('image/')) {
-        await interaction.reply({
+        await interaction.editReply({
           content: '❌ Please upload a valid image file.',
-          ephemeral: true,
         });
         return;
       }
@@ -73,16 +73,21 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const minutes = duration % 60;
     const durationText = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
 
-    await interaction.reply({
+    await interaction.editReply({
       content: `✅ Great work! Your focus session of **${durationText}** has been marked as completed.${imageUrl ? '\n📸 Progress screenshot saved!' : ''}`,
-      ephemeral: false,
     });
 
   } catch (error) {
     console.error('Error executing finish command:', error);
-    await interaction.reply({
-      content: '❌ An error occurred while finishing your session.',
-      ephemeral: true,
-    });
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({
+        content: '❌ An error occurred while finishing your session.',
+        ephemeral: true,
+      });
+    } else {
+      await interaction.editReply({
+        content: '❌ An error occurred while finishing your session.',
+      });
+    }
   }
 }

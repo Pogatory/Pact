@@ -94,8 +94,12 @@ export async function handleBreakSelection(interaction: StringSelectMenuInteract
       components: [],
     });
 
-    // Schedule reminder (implementation would go here)
-    scheduleBreakReminder(interaction, userId, breakDuration);
+    // Update session embed with break status
+    const { updateBreakStatus, scheduleBreakEnd } = require('./sessionService');
+    await updateBreakStatus(interaction.client, interaction.guildId!, userId, breakDuration, breakEndTime);
+    
+    // Schedule break end reminder and timeout
+    scheduleBreakEnd(interaction.client, interaction.guildId!, userId, userName, breakDuration);
   } catch (error) {
     console.error('Error handling break selection:', error);
     if (!interaction.replied && !interaction.deferred) {

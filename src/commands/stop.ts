@@ -17,10 +17,12 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
+    // Defer reply immediately to prevent timeout
+    await interaction.deferReply({ ephemeral: false });
+
     if (!interaction.guildId) {
-      await interaction.reply({
+      await interaction.editReply({
         content: '❌ This command can only be used in a server!',
-        ephemeral: true,
       });
       return;
     }
@@ -33,9 +35,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const activeSession = await getActiveSession(userId);
 
     if (!activeSession) {
-      await interaction.reply({
+      await interaction.editReply({
         content: '❌ You don\'t have an active focus session to stop.',
-        ephemeral: true,
       });
       return;
     }
@@ -57,16 +58,21 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const minutes = duration % 60;
     const durationText = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
 
-    await interaction.reply({
+    await interaction.editReply({
       content: `⏹️ Your focus session of **${durationText}** has been stopped and marked as unfinished.${reason ? `\n📝 Reason: ${reason}` : ''}`,
-      ephemeral: false,
     });
 
   } catch (error) {
     console.error('Error executing stop command:', error);
-    await interaction.reply({
-      content: '❌ An error occurred while stopping your session.',
-      ephemeral: true,
-    });
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({
+        content: '❌ An error occurred while stopping your session.',
+        ephemeral: true,
+      });
+    } else {
+      await interaction.editReply({
+        content: '❌ An error occurred while stopping your session.',
+      });
+    }
   }
 }
