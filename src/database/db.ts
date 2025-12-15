@@ -86,11 +86,56 @@ function createTables(): void {
         guild_id TEXT NOT NULL,
         daily_summary_time TEXT,
         daily_summary_channel_id TEXT,
+        personal_channel_id TEXT,
         timezone TEXT DEFAULT 'UTC',
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     `);
+
+    // Calendar changes table - tracks modifications to calendar events
+    db.run(`
+      CREATE TABLE IF NOT EXISTS calendar_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        event_title TEXT,
+        change_type TEXT NOT NULL,
+        old_value TEXT,
+        new_value TEXT,
+        detected_at DATETIME NOT NULL,
+        change_group_id TEXT,
+        justification TEXT,
+        justification_message_id TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Migrate existing tables - add new columns if they don't exist
+    db.all("PRAGMA table_info(user_settings)", [], (err, columns: any[]) => {
+      if (!err && columns) {
+        const hasPersonalChannel = columns.some(col => col.name === 'personal_channel_id');
+        if (!hasPersonalChannel) {
+          db.run("ALTER TABLE user_settings ADD COLUMN personal_channel_id TEXT", (err) => {
+            if (err) console.error('Error adding personal_channel_id column:', err);
+            else console.log('Added personal_channel_id column to user_settings');
+          });
+        }
+      }
+    });
+
+    db.all("PRAGMA table_info(calendar_changes)", [], (err, columns: any[]) => {
+      if (!err && columns) {
+        const hasJustificationMessageId = columns.some(col => col.name === 'justification_message_id');
+        if (!hasJustificationMessageId) {
+          db.run("ALTER TABLE calendar_changes ADD COLUMN justification_message_id TEXT", (err) => {
+            if (err) console.error('Error adding justification_message_id column:', err);
+            else console.log('Added justification_message_id column to calendar_changes');
+          });
+        }
+      }
+    });
 
     console.log('Database tables initialized');
   });

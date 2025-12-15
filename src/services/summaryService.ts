@@ -236,6 +236,65 @@ async function sendDailySummary(client: Client, userSettings: any): Promise<void
       embed.setDescription('No focus sessions recorded today. Start one tomorrow!');
     }
 
+    // Get calendar changes for today
+    const calendarChanges: any[] = await new Promise((resolve, reject) => {
+      db.all(
+        `SELECT change_group_id, event_title, change_type, old_value, new_value, detected_at, justification
+         FROM calendar_changes
+         WHERE user_id = ? 
+         AND datetime(detected_at) >= datetime(?)
+         AND datetime(detected_at) <= datetime(?)
+         ORDER BY detected_at ASC`,
+        [userId, startOfDay.toISOString(), endOfDay.toISOString()],
+        (err, rows) => {
+          if (err) reject(err);
+          else resolve(rows || []);
+        }
+      );
+    });
+
+    // Add calendar changes section if there are any
+    if (calendarChanges.length > 0) {
+      const changeGroups = new Map<string, any[]>();
+      
+      // Group changes by change_group_id
+      for (const change of calendarChanges) {
+        const groupId = change.change_group_id;
+        if (!changeGroups.has(groupId)) {
+          changeGroups.set(groupId, []);
+        }
+        changeGroups.get(groupId)!.push(change);
+      }
+
+      const changesList: string[] = [];
+      for (const [groupId, changes] of changeGroups.entries()) {
+        const time = new Date(changes[0].detected_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+        const justification = changes[0].justification;
+        const changeDesc = changes.map(c => {
+          switch (c.change_type) {
+            case 'created': return `➕ ${c.event_title}`;
+            case 'deleted': return `➖ ${c.event_title}`;
+            case 'title_changed': return `✏️ ${c.old_value} → ${c.new_value}`;
+            case 'time_changed':
+              const oldT = new Date(c.old_value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+              const newT = new Date(c.new_value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+              return `🕐 ${c.event_title}: ${oldT} → ${newT}`;
+            default: return `• ${c.event_title}`;
+          }
+        }).join(', ');
+
+        const entry = `**${time}**: ${changeDesc}${justification ? `\n  _"${justification}"_` : ' ⚠️ _No justification_'}`;
+        changesList.push(entry);
+      }
+
+      const changesText = changesList.slice(0, 5).join('\n');
+      embed.addFields({
+        name: `📅 Calendar Changes (${changeGroups.size})`,
+        value: changesText + (changeGroups.size > 5 ? '\n_...and more_' : ''),
+        inline: false,
+      });
+    }
+
     // Send to configured channel
     const guild = client.guilds.cache.get(guildId);
     if (!guild) return;

@@ -8,11 +8,6 @@ export const data = new SlashCommandBuilder()
     option.setName('time')
       .setDescription('Time to send summary (24h format, e.g., 18:00)')
       .setRequired(true))
-  .addChannelOption(option =>
-    option.setName('channel')
-      .setDescription('Channel to send summary to')
-      .setRequired(true)
-      .addChannelTypes(ChannelType.GuildText))
   .addStringOption(option =>
     option.setName('timezone')
       .setDescription('Your timezone (e.g., America/New_York, Europe/London)')
@@ -26,13 +21,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     }
 
     const time = interaction.options.getString('time', true);
-    const channel = interaction.options.getChannel('channel', true);
     const timezone = interaction.options.getString('timezone') || 'UTC';
-
-    if (!channel || !('send' in channel)) {
-      await interaction.reply({ content: '❌ Invalid channel selected.', ephemeral: true });
-      return;
-    }
 
     // Validate time format (HH:MM)
     const timeRegex = /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/;
@@ -59,6 +48,26 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const userId = interaction.user.id;
     const guildId = interaction.guildId;
 
+    // Get user's personal channel to use for summaries
+    const userSettings: any = await new Promise((resolve, reject) => {
+      db.get(
+        'SELECT personal_channel_id FROM user_settings WHERE user_id = ? AND guild_id = ?',
+        [userId, guildId],
+        (err, row) => {
+          if (err) reject(err);
+          else resolve(row);
+        }
+      );
+    });
+
+    if (!userSettings?.personal_channel_id) {
+      await interaction.reply({
+        content: '❌ Please set your personal channel first using `/personal-channel`.',
+        ephemeral: true,
+      });
+      return;
+    }
+
     // Insert or update user settings
     await new Promise((resolve, reject) => {
       db.run(
@@ -70,7 +79,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
            daily_summary_channel_id = excluded.daily_summary_channel_id,
            timezone = excluded.timezone,
            updated_at = datetime('now')`,
-        [userId, guildId, time, channel.id, timezone],
+        [userId, guildId, time, userSettings.personal_channel_id, timezone],
         (err) => {
           if (err) reject(err);
           else resolve(null);
@@ -81,13 +90,14 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     await interaction.reply({
       content: `✅ **Daily Summary Configured!**\n\n` +
         `⏰ Time: ${time} (${timezone})\n` +
-        `📢 Channel: <#${channel.id}>\n\n` +
+        `📢 Channel: <#${userSettings.personal_channel_id}>\n\n` +
         `You'll receive a daily summary of your focus sessions, including:\n` +
         `• ✅ Completed tasks\n` +
         `• ❌ Missed tasks\n` +
         `• ⏹️ Unfinished tasks\n` +
         `• ⏱️ Total focus time\n` +
-        `• ☕ Total break time`,
+        `• ☕ Total break time\n` +
+        `• 📅 Calendar changes`,
       ephemeral: false,
     });
 
