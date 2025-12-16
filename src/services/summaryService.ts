@@ -166,7 +166,9 @@ async function sendDailySummary(client: Client, userSettings: any): Promise<void
           const totalDuration = taskSessions.reduce((sum, s) => sum + (s.duration_minutes || 0), 0);
           const anyCompleted = taskSessions.some(s => s.completion_type === 'finished');
           const firstJoinTime = new Date(Math.min(...taskSessions.map(s => new Date(s.join_time).getTime())));
-          const isLate = firstJoinTime > eventTime;
+          
+          // Consider late if joined more than 5 minutes after scheduled time
+          const isLate = firstJoinTime.getTime() - eventTime.getTime() > 5 * 60 * 1000;
           
           const taskInfo = {
             summary: event.summary.length > 20 ? event.summary.substring(0, 17) + '...' : event.summary,
@@ -270,27 +272,39 @@ async function sendDailySummary(client: Client, userSettings: any): Promise<void
       for (const [groupId, changes] of changeGroups.entries()) {
         const time = new Date(changes[0].detected_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
         const justification = changes[0].justification;
-        const changeDesc = changes.map(c => {
+        
+        // Build individual change descriptions with more clarity
+        const changeDescriptions = changes.map(c => {
           switch (c.change_type) {
-            case 'created': return `➕ ${c.event_title}`;
-            case 'deleted': return `➖ ${c.event_title}`;
-            case 'title_changed': return `✏️ ${c.old_value} → ${c.new_value}`;
+            case 'created': 
+              return `• **Added:** "${c.event_title}"`;
+            case 'deleted': 
+              return `• **Removed:** "${c.event_title}"`;
+            case 'title_changed': 
+              return `• **Renamed:** "${c.old_value}" → "${c.new_value}"`;
             case 'time_changed':
               const oldT = new Date(c.old_value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
               const newT = new Date(c.new_value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-              return `🕐 ${c.event_title}: ${oldT} → ${newT}`;
-            default: return `• ${c.event_title}`;
+              return `• **Rescheduled:** "${c.event_title}" from ${oldT} to ${newT}`;
+            default: 
+              return `• **Modified:** "${c.event_title}"`;
           }
-        }).join(', ');
+        }).join('\n');
 
-        const entry = `**${time}**: ${changeDesc}${justification ? `\n  _"${justification}"_` : ' ⚠️ _No justification_'}`;
+        let entry = `**⏰ ${time}**\n${changeDescriptions}`;
+        if (justification) {
+          entry += `\n> 💬 *${justification}*`;
+        } else {
+          entry += `\n> ⚠️ *No justification provided*`;
+        }
+        
         changesList.push(entry);
       }
 
-      const changesText = changesList.slice(0, 5).join('\n');
+      const changesText = changesList.slice(0, 3).join('\n\n');
       embed.addFields({
-        name: `📅 Calendar Changes (${changeGroups.size})`,
-        value: changesText + (changeGroups.size > 5 ? '\n_...and more_' : ''),
+        name: `📅 Calendar Changes Today (${changeGroups.size} change group${changeGroups.size > 1 ? 's' : ''})`,
+        value: changesText + (changeGroups.size > 3 ? `\n\n_...and ${changeGroups.size - 3} more change group(s)_` : ''),
         inline: false,
       });
     }

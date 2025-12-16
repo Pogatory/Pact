@@ -4,13 +4,20 @@ import { loadConfig } from '../utils/timeUtils';
 
 export const data = new SlashCommandBuilder()
   .setName('progress')
-  .setDescription('View your task progress for today');
+  .setDescription('View your task progress for today')
+  .addUserOption(option =>
+    option
+      .setName('user')
+      .setDescription('User whose progress to view (defaults to yourself)')
+      .setRequired(false)
+  );
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
     await interaction.deferReply();
 
-    const userId = interaction.user.id;
+    const targetUser = interaction.options.getUser('user') || interaction.user;
+    const userId = targetUser.id;
     const guildId = interaction.guildId!;
 
     // Get user's timezone from settings, default to UTC

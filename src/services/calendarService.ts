@@ -10,7 +10,7 @@ import { randomUUID } from 'crypto';
 const CHECK_INTERVAL = 60 * 1000; // Check every minute
 const REMINDER_DELAY = 3; // Minutes after task start to send reminder
 const activeReminders = new Map<string, NodeJS.Timeout>();
-const eventCache = new Map<string, Map<string, any>>(); // guildId-userId -> Map<eventId, event>
+const eventCache = new Map<string, { date: string; events: Map<string, any> }>(); // guildId-userId -> { date, events }
 
 function loadConfig(): Config {
   const configPath = path.join(__dirname, '..', '..', 'config.json');
@@ -358,20 +358,21 @@ async function checkCalendars(client: Client): Promise<void> {
       try {
         const events = await fetchCalendarEvents(calendarConfig.calendarId);
         const cacheKey = `${guildId}-${calendarConfig.userId}`;
+        const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
         
-        // Check for changes if we have cached events
-        const cachedEvents = eventCache.get(cacheKey);
-        if (cachedEvents) {
-          const changes = detectEventChanges(guildId, calendarConfig.userId, cachedEvents, events);
+        // Check for changes if we have cached events from the same day
+        const cachedData = eventCache.get(cacheKey);
+        if (cachedData && cachedData.date === today) {
+          const changes = detectEventChanges(guildId, calendarConfig.userId, cachedData.events, events);
           if (changes.length > 0) {
             const changeGroupId = await logCalendarChanges(guildId, calendarConfig.userId, changes);
             await sendJustificationRequest(client, guildId, calendarConfig.userId, changeGroupId, changes);
           }
         }
 
-        // Update cache
+        // Update cache with today's date
         const newCache = new Map(events.map(e => [e.id, { summary: e.summary, start: e.start, end: e.end }]));
-        eventCache.set(cacheKey, newCache);
+        eventCache.set(cacheKey, { date: today, events: newCache });
         
         for (const event of events) {
           event.userId = calendarConfig.userId;
