@@ -120,8 +120,21 @@ async function handleSessionButton(interaction: any): Promise<void> {
         ephemeral: false,
       });
     } else if (action === 'break') {
-      // Calculate focus duration from session
-      const focusDuration = Math.floor((Date.now() - new Date(session.join_time).getTime()) / (1000 * 60));
+      // Calculate focus duration since last break (or session start)
+      const db = getDb();
+      const lastBreak: any = await new Promise((resolve, reject) => {
+        db.get(
+          'SELECT end_time FROM breaks WHERE user_id = ? AND start_time > ? AND end_time IS NOT NULL ORDER BY start_time DESC LIMIT 1',
+          [interaction.user.id, session.join_time],
+          (err, row) => {
+            if (err) reject(err);
+            else resolve(row);
+          }
+        );
+      });
+
+      const focusStartTime = lastBreak?.end_time ? new Date(lastBreak.end_time) : new Date(session.join_time);
+      const focusDuration = Math.floor((Date.now() - focusStartTime.getTime()) / (1000 * 60));
       const shortBreak = Math.max(1, Math.floor(focusDuration * 0.2));
       const longBreak = Math.max(2, Math.floor(focusDuration * 0.6));
 
@@ -213,7 +226,20 @@ async function handleCustomBreakModal(interaction: any): Promise<void> {
       return;
     }
 
-    const focusDuration = Math.floor((Date.now() - new Date(session.join_time).getTime()) / (1000 * 60));
+    // Calculate focus duration since last break (or session start)
+    const lastBreak: any = await new Promise((resolve, reject) => {
+      db.get(
+        'SELECT end_time FROM breaks WHERE user_id = ? AND start_time > ? AND end_time IS NOT NULL ORDER BY start_time DESC LIMIT 1',
+        [userId, session.join_time],
+        (err, row) => {
+          if (err) reject(err);
+          else resolve(row);
+        }
+      );
+    });
+
+    const focusStartTime = lastBreak?.end_time ? new Date(lastBreak.end_time) : new Date(session.join_time);
+    const focusDuration = Math.floor((Date.now() - focusStartTime.getTime()) / (1000 * 60));
 
     // Import required functions
     const { logBreakStart, logSessionEnd } = require('../database/queries');

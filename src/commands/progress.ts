@@ -92,10 +92,10 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
     // Load today's calendar events for the user
     if (guildConfig?.googleCalendar) {
-      for (const [calendarLabel, calendarId] of Object.entries(guildConfig.googleCalendar)) {
+      for (const [calendarLabel, calendarConfig] of Object.entries(guildConfig.googleCalendar)) {
         try {
           const { getCalendarEvents } = require('../services/calendarService');
-          const events = await getCalendarEvents(String(calendarId), startOfDay, endOfDay);
+          const events = await getCalendarEvents(calendarConfig.calendarId, startOfDay, endOfDay);
           
           for (const event of events) {
             if (!calendarEvents.has(event.id)) {

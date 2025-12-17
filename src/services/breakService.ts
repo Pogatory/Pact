@@ -66,7 +66,20 @@ export async function handleBreakSelection(interaction: StringSelectMenuInteract
       return;
     }
 
-    const focusDuration = Math.floor((Date.now() - new Date(session.join_time).getTime()) / (1000 * 60));
+    // Calculate focus duration since last break (or session start)
+    const lastBreak: any = await new Promise((resolve, reject) => {
+      db.get(
+        'SELECT end_time FROM breaks WHERE user_id = ? AND start_time > ? AND end_time IS NOT NULL ORDER BY start_time DESC LIMIT 1',
+        [userId, session.join_time],
+        (err: Error, row: any) => {
+          if (err) reject(err);
+          else resolve(row);
+        }
+      );
+    });
+
+    const focusStartTime = lastBreak?.end_time ? new Date(lastBreak.end_time) : new Date(session.join_time);
+    const focusDuration = Math.floor((Date.now() - focusStartTime.getTime()) / (1000 * 60));
 
     // Log the break start
     await logBreakStart(userId, userName, focusDuration, breakDuration, breakType);

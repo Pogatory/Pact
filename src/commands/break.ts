@@ -26,10 +26,24 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       return;
     }
 
-    // Calculate focus duration
-    const joinTime = new Date(activeSession.join_time);
+    // Calculate focus duration since last break (or session start if no breaks)
     const now = new Date();
-    const focusDurationMinutes = Math.floor((now.getTime() - joinTime.getTime()) / (1000 * 60));
+    const { getDb } = await import('../database/db');
+    const db = getDb();
+    
+    const lastBreak: any = await new Promise((resolve, reject) => {
+      db.get(
+        'SELECT end_time FROM breaks WHERE user_id = ? AND start_time > ? AND end_time IS NOT NULL ORDER BY start_time DESC LIMIT 1',
+        [userId, activeSession.join_time],
+        (err, row) => {
+          if (err) reject(err);
+          else resolve(row);
+        }
+      );
+    });
+
+    const focusStartTime = lastBreak?.end_time ? new Date(lastBreak.end_time) : new Date(activeSession.join_time);
+    const focusDurationMinutes = Math.floor((now.getTime() - focusStartTime.getTime()) / (1000 * 60));
 
     if (focusDurationMinutes < 5) {
       await interaction.reply({

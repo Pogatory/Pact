@@ -21,7 +21,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     }
 
     const time = interaction.options.getString('time', true);
-    const timezone = interaction.options.getString('timezone') || 'UTC';
+    const timezone = interaction.options.getString('timezone') || 'America/New_York';
 
     // Validate time format (HH:MM)
     const timeRegex = /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/;

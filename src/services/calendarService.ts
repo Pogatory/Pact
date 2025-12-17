@@ -319,8 +319,12 @@ function scheduleReminder(
 ): void {
   const reminderKey = `${guildId}-${userId}-${event.id}`;
   
-  // Don't schedule if already scheduled
-  if (activeReminders.has(reminderKey)) return;
+  // Cancel existing reminder if present (handles rescheduled events)
+  const existingTimeout = activeReminders.get(reminderKey);
+  if (existingTimeout) {
+    clearTimeout(existingTimeout);
+    activeReminders.delete(reminderKey);
+  }
 
   const reminderTime = new Date(event.start);
   reminderTime.setMinutes(reminderTime.getMinutes() + REMINDER_DELAY);
@@ -365,9 +369,25 @@ async function checkCalendars(client: Client): Promise<void> {
         if (cachedData && cachedData.date === today) {
           const changes = detectEventChanges(guildId, calendarConfig.userId, cachedData.events, events);
           if (changes.length > 0) {
+            // Cancel reminders for changed/deleted events
+            for (const change of changes) {
+              if (change.changeType === 'time_changed' || change.changeType === 'deleted') {
+                const reminderKey = `${guildId}-${calendarConfig.userId}-${change.eventId}`;
+                const existingTimeout = activeReminders.get(reminderKey);
+                if (existingTimeout) {
+                  clearTimeout(existingTimeout);
+                  activeReminders.delete(reminderKey);
+                  console.log(`🔕 Cancelled old reminder for ${change.eventTitle} (${change.changeType})`);
+                }
+              }
+            }
+            
             const changeGroupId = await logCalendarChanges(guildId, calendarConfig.userId, changes);
             await sendJustificationRequest(client, guildId, calendarConfig.userId, changeGroupId, changes);
           }
+        } else if (cachedData && cachedData.date !== today) {
+          // Date changed - clear old cache without comparing (prevents false positives at midnight)
+          console.log(`📅 Date changed from ${cachedData.date} to ${today} for ${calendarConfig.userId} - skipping comparison`);
         }
 
         // Update cache with today's date
