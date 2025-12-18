@@ -147,22 +147,34 @@ async function sendDailySummary(client: Client, userSettings: any): Promise<void
         }
       }
 
-      // Categorize all sessions and tasks
+      // Categorize all sessions and tasks, grouping by task title
       const workedOnTaskIds = new Set(sessions.map(s => s.task_id).filter(Boolean));
+      const tasksByTitle = new Map<string, any[]>();
 
+      // Group events by title
       for (const event of allCalendarEvents) {
-        const eventTime = new Date(event.start);
+        if (!tasksByTitle.has(event.summary)) {
+          tasksByTitle.set(event.summary, []);
+        }
+        tasksByTitle.get(event.summary)!.push(event);
+      }
+
+      // Process each task group
+      for (const [title, events] of tasksByTitle.entries()) {
+        const eventTime = new Date(events[0].start);
         // Only consider past events
         if (eventTime >= now) continue;
 
-        // Find all sessions for this task
-        const taskSessions = sessions.filter(s => s.task_id === event.id);
+        // Find all sessions for any event in this group
+        const taskSessions = sessions.filter(s => 
+          events.some(e => e.id === s.task_id)
+        );
 
         if (taskSessions.length === 0) {
           // Never worked on this task
-          missedTasks.push(event);
+          missedTasks.push({ summary: title, start: events[0].start });
         } else {
-          // Combine all sessions for this task
+          // Combine all sessions for this task group
           const totalDuration = taskSessions.reduce((sum, s) => sum + (s.duration_minutes || 0), 0);
           const anyCompleted = taskSessions.some(s => s.completion_type === 'finished');
           const firstJoinTime = new Date(Math.min(...taskSessions.map(s => new Date(s.join_time).getTime())));
@@ -171,7 +183,7 @@ async function sendDailySummary(client: Client, userSettings: any): Promise<void
           const isLate = firstJoinTime.getTime() - eventTime.getTime() > 5 * 60 * 1000;
           
           const taskInfo = {
-            summary: event.summary.length > 20 ? event.summary.substring(0, 17) + '...' : event.summary,
+            summary: title.length > 20 ? title.substring(0, 17) + '...' : title,
             duration: totalDuration,
             isLate: isLate,
           };

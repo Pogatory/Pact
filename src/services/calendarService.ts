@@ -366,7 +366,9 @@ async function checkCalendars(client: Client): Promise<void> {
         
         // Check for changes if we have cached events from the same day
         const cachedData = eventCache.get(cacheKey);
-        if (cachedData && cachedData.date === today) {
+        const shouldCompare = cachedData && cachedData.date === today && cachedData.events.size > 0;
+        
+        if (shouldCompare) {
           const changes = detectEventChanges(guildId, calendarConfig.userId, cachedData.events, events);
           if (changes.length > 0) {
             // Cancel reminders for changed/deleted events
@@ -388,6 +390,8 @@ async function checkCalendars(client: Client): Promise<void> {
         } else if (cachedData && cachedData.date !== today) {
           // Date changed - clear old cache without comparing (prevents false positives at midnight)
           console.log(`📅 Date changed from ${cachedData.date} to ${today} for ${calendarConfig.userId} - skipping comparison`);
+        } else if (!cachedData) {
+          console.log(`🆕 First fetch for ${calendarConfig.userId} - initializing cache`);
         }
 
         // Update cache with today's date
