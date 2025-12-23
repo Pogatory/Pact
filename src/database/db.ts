@@ -112,6 +112,58 @@ function createTables(): void {
       )
     `);
 
+    // Habit submissions table - tracks daily habit tracker submissions
+    db.run(`
+      CREATE TABLE IF NOT EXISTS habit_submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        submission_time DATETIME NOT NULL,
+        image_url TEXT NOT NULL,
+        tokens_earned INTEGER DEFAULT 0,
+        is_late BOOLEAN DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    // User tokens table - tracks token balances
+    db.run(`
+      CREATE TABLE IF NOT EXISTS user_tokens (
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        tokens INTEGER DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, guild_id)
+      )
+    `);
+
+    // Habit settings table - user configuration for habit submission times
+    db.run(`
+      CREATE TABLE IF NOT EXISTS habit_settings (
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        early_time_minutes INTEGER,
+        late_time_minutes INTEGER,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, guild_id)
+      )
+    `);
+
+    // Token spending table - tracks token expenditures
+    db.run(`
+      CREATE TABLE IF NOT EXISTS token_spending (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        reason TEXT,
+        spent_at DATETIME NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
     // Migrate existing tables - add new columns if they don't exist
     db.all("PRAGMA table_info(user_settings)", [], (err, columns: any[]) => {
       if (!err && columns) {

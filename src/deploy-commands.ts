@@ -7,7 +7,11 @@ dotenv.config();
 
 const commands: any[] = [];
 const commandsPath = path.join(__dirname, 'commands');
-const commandFiles = fs.readdirSync(commandsPath).filter(file => file.endsWith('.js') && !file.endsWith('.d.ts'));
+
+// Support both .ts (when running with ts-node) and .js (when running compiled)
+const commandFiles = fs.readdirSync(commandsPath).filter(file => 
+  (file.endsWith('.ts') || file.endsWith('.js')) && !file.endsWith('.d.ts')
+);
 
 for (const file of commandFiles) {
   const filePath = path.join(commandsPath, file);
