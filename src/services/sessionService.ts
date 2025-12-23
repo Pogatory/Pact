@@ -112,6 +112,139 @@ export async function logSessionStart(
 }
 
 /**
+ * Check if all today's tasks are completed and send completion message
+ */
+async function checkAllTasksCompleted(
+  client: Client,
+  guildId: string,
+  userId: string
+): Promise<void> {
+  try {
+    const config = loadConfig();
+    const guildConfig = config.guilds[guildId];
+    
+    if (!guildConfig?.googleCalendar) return;
+
+    // Get user's personal channel
+    const db = getDb();
+    const userSettings: any = await new Promise((resolve, reject) => {
+      db.get(
+        'SELECT personal_channel_id FROM user_settings WHERE user_id = ? AND guild_id = ?',
+        [userId, guildId],
+        (err, row) => {
+          if (err) reject(err);
+          else resolve(row);
+        }
+      );
+    });
+
+    if (!userSettings?.personal_channel_id) {
+      console.log(`No personal channel set for user ${userId}`);
+      return;
+    }
+
+    // Get user's calendars
+    const userCalendars = Object.entries(guildConfig.googleCalendar)
+      .filter(([label, cal]: [string, any]) => cal.userId === userId)
+      .map(([label, cal]: [string, any]) => ({ ...cal, label }));
+
+    if (userCalendars.length === 0) return;
+
+    // Fetch all today's events from user's calendars
+    const { getCalendarClient } = require('./googleAuth');
+    const calendar = await getCalendarClient();
+    
+    const now = new Date();
+    const startOfDay = new Date(now);
+    startOfDay.setHours(0, 0, 0, 0);
+    const endOfDay = new Date(now);
+    endOfDay.setHours(23, 59, 59, 999);
+
+    let allEvents: any[] = [];
+    
+    for (const userCal of userCalendars) {
+      try {
+        const response = await calendar.events.list({
+          calendarId: userCal.calendarId,
+          timeMin: startOfDay.toISOString(),
+          timeMax: endOfDay.toISOString(),
+          singleEvents: true,
+          orderBy: 'startTime',
+        });
+
+        if (response.data.items) {
+          allEvents = allEvents.concat(
+            response.data.items
+              .filter((event: any) => event.start?.dateTime && event.end?.dateTime)
+              .map((event: any) => ({
+                id: event.id,
+                summary: event.summary || 'Untitled',
+                start: new Date(event.start!.dateTime!),
+                end: new Date(event.end!.dateTime!),
+              }))
+          );
+        }
+      } catch (error) {
+        console.error(`Error fetching events from ${userCal.label}:`, error);
+      }
+    }
+
+    if (allEvents.length === 0) return; // No tasks to check
+
+    // Get today's sessions with completion status
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const todayStr = today.toISOString();
+
+    const completedTaskIds: string[] = await new Promise((resolve, reject) => {
+      db.all(
+        `SELECT DISTINCT task_id FROM sessions 
+         WHERE user_id = ? 
+         AND task_id IS NOT NULL 
+         AND completion_type = 'finished'
+         AND join_time >= ?`,
+        [userId, todayStr],
+        (err, rows: any[]) => {
+          if (err) reject(err);
+          else resolve(rows.map(r => r.task_id));
+        }
+      );
+    });
+
+    // Check if all tasks are completed
+    const allTasksCompleted = allEvents.every(event => completedTaskIds.includes(event.id));
+
+    if (!allTasksCompleted) {
+      console.log(`User ${userId} still has uncompleted tasks`);
+      return;
+    }
+
+    // All tasks completed! Send message to personal channel
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild) return;
+
+    const personalChannel = guild.channels.cache.get(userSettings.personal_channel_id) as TextChannel;
+    if (!personalChannel || !personalChannel.isTextBased()) return;
+
+    // Check current time to determine message
+    const currentHour = now.getHours();
+    let message: string;
+
+    if (currentHour < 17) { // Before 5 PM
+      message = `🎉 <@${userId}> Congratulations! You've completed all your tasks for today. You're free for the rest of the day! 🌟`;
+    } else { // 5 PM or later
+      message = `✅ <@${userId}> Great job! You've completed all your tasks for today. 👏`;
+    }
+
+    await personalChannel.send(message);
+    console.log(`📣 Sent all-tasks-completed message to ${userId} (${currentHour < 17 ? 'before' : 'after'} 5pm)`);
+
+  } catch (error) {
+    console.error('Error checking all tasks completed:', error);
+  }
+}
+
+/**
  * Handle session completion and update embed
  */
 export async function completeSession(
@@ -179,6 +312,11 @@ export async function completeSession(
 
     // Update the session embed
     await updateSessionEmbed(client, guildId, session, duration, completionType, imageUrl);
+    
+    // Check if all tasks are completed after marking as finished
+    if (completionType === 'finished') {
+      await checkAllTasksCompleted(client, guildId, userId);
+    }
     
   } catch (error) {
     console.error('Error completing session:', error);
