@@ -1,6 +1,7 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, TextChannel } from 'discord.js';
 import { getDb } from '../database/db';
 import { loadConfig } from '../utils/timeUtils';
+import { isLateForEvent } from '../utils/lateDetection';
 
 export const data = new SlashCommandBuilder()
   .setName('debug-summary')
@@ -139,7 +140,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
           const totalDuration = taskSessions.reduce((sum, s) => sum + (s.duration_minutes || 0), 0);
           const anyCompleted = taskSessions.some(s => s.completion_type === 'finished');
           const firstJoinTime = new Date(Math.min(...taskSessions.map(s => new Date(s.join_time).getTime())));
-          const isLate = firstJoinTime > eventTime;
+          const isLate = isLateForEvent(firstJoinTime, eventTime);
           
           const taskInfo = {
             summary: event.summary.length > 20 ? event.summary.substring(0, 17) + '...' : event.summary,

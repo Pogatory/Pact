@@ -66,6 +66,7 @@ export interface GuildConfig {
 
 export interface Config {
   reminderDelayMinutes: number;
+  adminUserId?: string;
   guilds: {
     [guildId: string]: GuildConfig;
   };

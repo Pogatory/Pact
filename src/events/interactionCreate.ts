@@ -53,6 +53,9 @@ async function handleSessionButton(interaction: any): Promise<void> {
   try {
     if (!interaction.guildId) return;
 
+    // Defer reply immediately to prevent timeout (Discord requires response within 3 seconds)
+    await interaction.deferReply({ ephemeral: false });
+
     const [, action, sessionIdStr] = interaction.customId.split('_');
     const sessionId = parseInt(sessionIdStr);
 
@@ -66,27 +69,24 @@ async function handleSessionButton(interaction: any): Promise<void> {
     });
 
     if (!session) {
-      await interaction.reply({
+      await interaction.editReply({
         content: '❌ Session not found.',
-        ephemeral: true,
       });
       return;
     }
 
     // Verify it's the same user
     if (session.user_id !== interaction.user.id) {
-      await interaction.reply({
+      await interaction.editReply({
         content: '❌ This is not your session!',
-        ephemeral: true,
       });
       return;
     }
 
     // Check if already completed
     if (session.leave_time) {
-      await interaction.reply({
+      await interaction.editReply({
         content: '❌ This session has already ended.',
-        ephemeral: true,
       });
       return;
     }
@@ -103,9 +103,8 @@ async function handleSessionButton(interaction: any): Promise<void> {
         interaction.user.username,
         'finished'
       );
-      await interaction.reply({
+      await interaction.editReply({
         content: '✅ Session marked as completed! Use `/submit` to add a screenshot if you have one.',
-        ephemeral: false,
       });
     } else if (action === 'stop') {
       await completeSession(
@@ -115,9 +114,8 @@ async function handleSessionButton(interaction: any): Promise<void> {
         interaction.user.username,
         'stopped'
       );
-      await interaction.reply({
+      await interaction.editReply({
         content: '⏹️ Session marked as stopped (unfinished).',
-        ephemeral: false,
       });
     } else if (action === 'break') {
       // Calculate focus duration since last break (or session start)
@@ -175,18 +173,27 @@ async function handleSessionButton(interaction: any): Promise<void> {
             .addOptions(options)
         );
 
-      await interaction.reply({
+      await interaction.editReply({
         content: `☕ **Break Time!**\n\nYou focused for **${focusDuration} minutes**. Choose your break duration:`,
         components: [row],
-        ephemeral: false,
       });
     }
   } catch (error) {
     console.error('Error handling session button:', error);
-    await interaction.reply({
-      content: '❌ An error occurred.',
-      ephemeral: true,
-    });
+    try {
+      if (interaction.deferred || interaction.replied) {
+        await interaction.editReply({
+          content: '❌ An error occurred.',
+        });
+      } else {
+        await interaction.reply({
+          content: '❌ An error occurred.',
+          ephemeral: true,
+        });
+      }
+    } catch (replyError) {
+      console.error('Failed to send error message:', replyError);
+    }
   }
 }
 

@@ -9,8 +9,27 @@ import { randomUUID } from 'crypto';
 
 const CHECK_INTERVAL = 60 * 1000; // Check every minute
 const REMINDER_DELAY = 3; // Minutes after task start to send reminder
-const activeReminders = new Map<string, NodeJS.Timeout>();
+const activeReminders = new Map<string, { timeout: NodeJS.Timeout; eventTime: number }>();
 const eventCache = new Map<string, { date: string; events: Map<string, any> }>(); // guildId-userId -> { date, events }
+let cachedClient: Client | null = null;
+
+function setClient(client: Client): void {
+  cachedClient = client;
+}
+
+async function notifyAdmin(message: string): Promise<void> {
+  if (!cachedClient) return;
+  
+  const config = loadConfig();
+  if (!config.adminUserId) return;
+
+  try {
+    const user = await cachedClient.users.fetch(config.adminUserId);
+    await user.send(`🚨 **Pact Bot Error**\n${message}`);
+  } catch (error) {
+    console.error('Failed to notify admin:', error);
+  }
+}
 
 function loadConfig(): Config {
   const configPath = path.join(__dirname, '..', '..', 'config.json');
@@ -55,8 +74,21 @@ async function fetchCalendarEvents(calendarId: string): Promise<CalendarEvent[]>
         end: new Date(event.end!.dateTime!),
         userId: '', // Will be set by caller
       }));
-  } catch (error) {
-    console.error(`Error fetching calendar events for ${calendarId}:`, error);
+  } catch (error: any) {
+    // Handle authentication errors gracefully
+    if (error?.response?.data?.error === 'invalid_grant') {
+      const errorMsg = `❌ Google Calendar authentication failed for ${calendarId}: Token expired or revoked. Please re-authenticate using 'npm run setup-calendar'`;
+      console.error(errorMsg);
+      await notifyAdmin(errorMsg);
+    } else if (error?.code === 404) {
+      const errorMsg = `❌ Calendar not found: ${calendarId}`;
+      console.error(errorMsg);
+      await notifyAdmin(errorMsg);
+    } else {
+      const errorMsg = `❌ Error fetching calendar events for ${calendarId}: ${error?.message || 'Unknown error'}`;
+      console.error(errorMsg);
+      await notifyAdmin(errorMsg);
+    }
     return [];
   }
 }
@@ -318,12 +350,20 @@ function scheduleReminder(
   voiceChannelId: string
 ): void {
   const reminderKey = `${guildId}-${userId}-${event.id}`;
+  const eventTime = new Date(event.start).getTime();
   
-  // Cancel existing reminder if present (handles rescheduled events)
-  const existingTimeout = activeReminders.get(reminderKey);
-  if (existingTimeout) {
-    clearTimeout(existingTimeout);
+  // Check if reminder is already scheduled with the same time
+  const existing = activeReminders.get(reminderKey);
+  if (existing && existing.eventTime === eventTime) {
+    // Already scheduled for the same time, don't reschedule
+    return;
+  }
+  
+  // Event time changed or not scheduled yet - cancel old reminder if exists
+  if (existing) {
+    clearTimeout(existing.timeout);
     activeReminders.delete(reminderKey);
+    console.log(`🔄 Rescheduling reminder for ${userId} - "${event.summary}"`);
   }
 
   const reminderTime = new Date(event.start);
@@ -344,7 +384,7 @@ function scheduleReminder(
       activeReminders.delete(reminderKey);
     }, delay);
 
-    activeReminders.set(reminderKey, timeout);
+    activeReminders.set(reminderKey, { timeout, eventTime });
     console.log(`⏰ Scheduled reminder for ${userId} - "${event.summary}" at ${reminderTime.toLocaleString()}`);
   }
 }
@@ -364,20 +404,29 @@ async function checkCalendars(client: Client): Promise<void> {
         const cacheKey = `${guildId}-${calendarConfig.userId}`;
         const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
         
-        // Check for changes if we have cached events from the same day
+        // Get cached data
         const cachedData = eventCache.get(cacheKey);
-        const shouldCompare = cachedData && cachedData.date === today && cachedData.events.size > 0;
         
-        if (shouldCompare) {
+        // Check if this is a day transition (prevents false positives at midnight)
+        if (cachedData && cachedData.date !== today) {
+          // Date changed - clear old cache without comparing
+          console.log(`📅 Date changed from ${cachedData.date} to ${today} for ${calendarConfig.userId} - skipping comparison`);
+        } else if (!cachedData) {
+          // First time fetching for this user
+          console.log(`🆕 First fetch for ${calendarConfig.userId} - initializing cache`);
+        } else if (cachedData.date === today && cachedData.events.size > 0) {
+          // Same day comparison - check for actual changes
           const changes = detectEventChanges(guildId, calendarConfig.userId, cachedData.events, events);
           if (changes.length > 0) {
+            console.log(`📝 Detected ${changes.length} change(s) for ${calendarConfig.userId}: ${changes.map(c => c.changeType).join(', ')}`);
+            
             // Cancel reminders for changed/deleted events
             for (const change of changes) {
               if (change.changeType === 'time_changed' || change.changeType === 'deleted') {
                 const reminderKey = `${guildId}-${calendarConfig.userId}-${change.eventId}`;
-                const existingTimeout = activeReminders.get(reminderKey);
-                if (existingTimeout) {
-                  clearTimeout(existingTimeout);
+                const existing = activeReminders.get(reminderKey);
+                if (existing) {
+                  clearTimeout(existing.timeout);
                   activeReminders.delete(reminderKey);
                   console.log(`🔕 Cancelled old reminder for ${change.eventTitle} (${change.changeType})`);
                 }
@@ -387,11 +436,6 @@ async function checkCalendars(client: Client): Promise<void> {
             const changeGroupId = await logCalendarChanges(guildId, calendarConfig.userId, changes);
             await sendJustificationRequest(client, guildId, calendarConfig.userId, changeGroupId, changes);
           }
-        } else if (cachedData && cachedData.date !== today) {
-          // Date changed - clear old cache without comparing (prevents false positives at midnight)
-          console.log(`📅 Date changed from ${cachedData.date} to ${today} for ${calendarConfig.userId} - skipping comparison`);
-        } else if (!cachedData) {
-          console.log(`🆕 First fetch for ${calendarConfig.userId} - initializing cache`);
         }
 
         // Update cache with today's date
@@ -402,8 +446,9 @@ async function checkCalendars(client: Client): Promise<void> {
           event.userId = calendarConfig.userId;
           scheduleReminder(client, guildId, calendarConfig.userId, event, guildConfig.voiceChannelId);
         }
-      } catch (error) {
-        console.error(`Error processing calendar for ${key}:`, error);
+      } catch (error: any) {
+        // Already logged in fetchCalendarEvents, just continue
+        continue;
       }
     }
   }
@@ -414,6 +459,7 @@ async function checkCalendars(client: Client): Promise<void> {
  */
 export function startCalendarMonitoring(client: Client): void {
   console.log('📅 Calendar monitoring service started');
+  setClient(client);
   
   // Initial check
   checkCalendars(client).catch(err => {

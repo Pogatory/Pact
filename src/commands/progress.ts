@@ -1,6 +1,7 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
 import { getDb } from '../database/db';
 import { loadConfig } from '../utils/timeUtils';
+import { isLateForEvent } from '../utils/lateDetection';
 
 export const data = new SlashCommandBuilder()
   .setName('progress')
@@ -93,6 +94,9 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     // Load today's calendar events for the user
     if (guildConfig?.googleCalendar) {
       for (const [calendarLabel, calendarConfig] of Object.entries(guildConfig.googleCalendar)) {
+        // Only load calendars for this specific user
+        if (calendarConfig.userId !== userId) continue;
+        
         try {
           const { getCalendarEvents } = require('../services/calendarService');
           const events = await getCalendarEvents(calendarConfig.calendarId, startOfDay, endOfDay);
@@ -102,7 +106,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
               calendarEvents.set(event.id, {
                 id: event.id,
                 name: event.summary || 'Untitled',
-                startTime: new Date(event.start.dateTime || event.start.date),
+                startTime: event.start, // Already a Date object from calendarService
               });
             }
           }
@@ -147,11 +151,11 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         task.completed = true;
       }
 
-      // Check if late (joined after scheduled time)
+      // Check if late (joined more than 5 minutes after scheduled time)
       if (session.task_start_time) {
         const joinTime = new Date(session.join_time);
         const taskTime = new Date(session.task_start_time);
-        if (joinTime > taskTime) {
+        if (isLateForEvent(joinTime, taskTime)) {
           task.late = true;
         }
       }

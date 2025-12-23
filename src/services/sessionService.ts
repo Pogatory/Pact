@@ -407,11 +407,19 @@ export function scheduleSessionTimeout(
   timeouts.ping = setTimeout(async () => {
     try {
       // Check if session still active before sending ping
-      const { getActiveSession } = require('../database/queries');
+      const { getActiveSession, getActiveBreak } = require('../database/queries');
       const activeSession = await getActiveSession(userId);
       
       if (!activeSession) {
         // Session already ended, clear timeout
+        sessionTimeouts.delete(timeoutKey);
+        return;
+      }
+
+      // Check if user is on break (may have been logged after initial check)
+      const activeBreak = await getActiveBreak(userId);
+      if (activeBreak) {
+        // User is on break, don't send timeout warning
         sessionTimeouts.delete(timeoutKey);
         return;
       }

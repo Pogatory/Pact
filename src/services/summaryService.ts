@@ -1,6 +1,7 @@
 import { Client, EmbedBuilder, TextChannel } from 'discord.js';
 import { getDb } from '../database/db';
 import { loadConfig } from '../utils/timeUtils';
+import { isLateForTaskGroup } from '../utils/lateDetection';
 
 /**
  * Start daily summary scheduler - checks every minute
@@ -161,26 +162,21 @@ async function sendDailySummary(client: Client, userSettings: any): Promise<void
 
       // Process each task group
       for (const [title, events] of tasksByTitle.entries()) {
-        const eventTime = new Date(events[0].start);
-        // Only consider past events
-        if (eventTime >= now) continue;
-
         // Find all sessions for any event in this group
         const taskSessions = sessions.filter(s => 
           events.some(e => e.id === s.task_id)
         );
 
         if (taskSessions.length === 0) {
-          // Never worked on this task
-          missedTasks.push({ summary: title, start: events[0].start });
+          // Never worked on this task - check if any instance has passed
+          const pastEvents = events.filter(e => new Date(e.start) < now);
+          if (pastEvents.length > 0) {
+            missedTasks.push({ summary: title, start: pastEvents[0].start });
+          }
         } else {
-          // Combine all sessions for this task group
           const totalDuration = taskSessions.reduce((sum, s) => sum + (s.duration_minutes || 0), 0);
           const anyCompleted = taskSessions.some(s => s.completion_type === 'finished');
-          const firstJoinTime = new Date(Math.min(...taskSessions.map(s => new Date(s.join_time).getTime())));
-          
-          // Consider late if joined more than 5 minutes after scheduled time
-          const isLate = firstJoinTime.getTime() - eventTime.getTime() > 5 * 60 * 1000;
+          const isLate = isLateForTaskGroup(taskSessions, events, now);
           
           const taskInfo = {
             summary: title.length > 20 ? title.substring(0, 17) + '...' : title,
