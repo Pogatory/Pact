@@ -104,7 +104,7 @@ async function handleSessionButton(interaction: any): Promise<void> {
         'finished'
       );
       await interaction.editReply({
-        content: '✅ Session marked as completed! Use `/submit` to add a screenshot if you have one.',
+        content: '✅ Session marked as completed! Use `/upload` to add a screenshot if you have one.',
       });
     } else if (action === 'stop') {
       await completeSession(

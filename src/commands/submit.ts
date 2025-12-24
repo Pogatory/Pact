@@ -80,7 +80,7 @@ async function animateGachaRoll(interaction: ChatInputCommandInteraction): Promi
 
 export const data = new SlashCommandBuilder()
   .setName('submit')
-  .setDescription('Submit your daily habit tracker picture')
+  .setDescription('Submit your daily habit tracker picture for token rewards')
   .addAttachmentOption(option =>
     option
       .setName('image')

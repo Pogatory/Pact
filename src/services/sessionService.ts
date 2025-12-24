@@ -570,6 +570,26 @@ export function scheduleSessionTimeout(
       const guild = client.guilds.cache.get(guildId);
       if (!guild) return;
 
+      // Check if user is currently back in the voice channel
+      // Fetch member to ensure we have latest voice state
+      let member = guild.members.cache.get(userId);
+      if (!member) {
+        try {
+          member = await guild.members.fetch(userId);
+        } catch (error) {
+          console.error(`Error fetching member ${userId}:`, error);
+        }
+      }
+      
+      console.log(`[TIMEOUT CHECK] ${userName} voice state: channelId=${member?.voice.channelId}, target=${guildConfig.voiceChannelId}`);
+      
+      if (member?.voice.channelId === guildConfig.voiceChannelId) {
+        // User is back in the voice channel, cancel timeout
+        console.log(`✅ ${userName} is back in voice channel, cancelling timeout`);
+        sessionTimeouts.delete(timeoutKey);
+        return;
+      }
+
       const logChannel = guild.channels.cache.get(guildConfig.logChannelId) as TextChannel;
       if (!logChannel) return;
 
@@ -591,6 +611,30 @@ export function scheduleSessionTimeout(
             // Session already ended, clear timeout
             sessionTimeouts.delete(timeoutKey);
             return;
+          }
+
+          // Check if user is back in the voice channel
+          const finalGuild = client.guilds.cache.get(guildId);
+          if (finalGuild) {
+            const config = loadConfig();
+            const guildConfig = config.guilds[guildId];
+            let member = finalGuild.members.cache.get(userId);
+            if (!member) {
+              try {
+                member = await finalGuild.members.fetch(userId);
+              } catch (error) {
+                console.error(`Error fetching member ${userId}:`, error);
+              }
+            }
+            
+            console.log(`[FINAL TIMEOUT CHECK] ${userName} voice state: channelId=${member?.voice.channelId}, target=${guildConfig?.voiceChannelId}`);
+            
+            if (member?.voice.channelId === guildConfig?.voiceChannelId) {
+              // User is back in the voice channel, cancel timeout
+              console.log(`✅ ${userName} returned before final timeout, cancelling`);
+              sessionTimeouts.delete(timeoutKey);
+              return;
+            }
           }
 
           await completeSession(client, guildId, userId, userName, 'timeout');

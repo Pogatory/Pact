@@ -32,6 +32,9 @@ export async function execute(oldState: VoiceState, newState: VoiceState): Promi
     const userName = newState.member?.user.username || 'Unknown';
     const targetChannelId = guildConfig.voiceChannelId;
 
+    // Debug logging
+    console.log(`[VOICE] ${userName}: oldChannel=${oldState.channelId} -> newChannel=${newState.channelId}, target=${targetChannelId}`);
+
     // User joined the target voice channel
     if (!oldState.channelId && newState.channelId === targetChannelId) {
       // Check if they have an active session (rejoining within timeout period)
