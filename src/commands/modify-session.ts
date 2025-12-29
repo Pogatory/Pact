@@ -8,7 +8,7 @@ export const data = new SlashCommandBuilder()
   .addStringOption(option =>
     option
       .setName('time')
-      .setDescription('Set end time with New York timezone (e.g. 14:30). A timestamp from the future will be adjusted to the previous day.')
+      .setDescription('Set end time with New York timezone (e.g. 14:30). Use HH:MM 24-hour format.')
       .setRequired(true)
   );
 
