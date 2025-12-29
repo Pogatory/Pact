@@ -6,30 +6,20 @@ import fs from 'fs';
 import path from 'path';
 import { getDb } from '../database/db';
 import { randomUUID } from 'crypto';
+import { logError } from '../utils/errorLogger';
 
 const CHECK_INTERVAL = 60 * 1000; // Check every minute
 const REMINDER_DELAY = 3; // Minutes after task start to send reminder
 const activeReminders = new Map<string, { timeout: NodeJS.Timeout; eventTime: number }>();
 const eventCache = new Map<string, { date: string; events: Map<string, any> }>(); // guildId-userId -> { date, events }
+const authErrorsNotified = new Set<string>(); // Track calendars with auth errors already notified
 let cachedClient: Client | null = null;
 
 function setClient(client: Client): void {
   cachedClient = client;
 }
 
-async function notifyAdmin(message: string): Promise<void> {
-  if (!cachedClient) return;
-  
-  const config = loadConfig();
-  if (!config.adminUserId) return;
-
-  try {
-    const user = await cachedClient.users.fetch(config.adminUserId);
-    await user.send(`🚨 **Pact Bot Error**\n${message}`);
-  } catch (error) {
-    console.error('Failed to notify admin:', error);
-  }
-}
+// Removed notifyAdmin function - now using centralized errorLogger
 
 function loadConfig(): Config {
   const configPath = path.join(__dirname, '..', '..', 'config.json');
@@ -63,10 +53,15 @@ async function fetchCalendarEvents(calendarId: string): Promise<CalendarEvent[]>
       orderBy: 'startTime',
     });
 
+    if (!response.data || !response.data.items) {
+      return [];
+    }
+
     const events = response.data.items || [];
+
     return events
-      .filter(event => event.start?.dateTime && event.end?.dateTime)
-      .map(event => ({
+      .filter((event: any) => event.start?.dateTime && event.end?.dateTime)
+      .map((event: any) => ({
         id: event.id!,
         summary: event.summary || 'Untitled Event',
         description: event.description || undefined,
@@ -75,19 +70,23 @@ async function fetchCalendarEvents(calendarId: string): Promise<CalendarEvent[]>
         userId: '', // Will be set by caller
       }));
   } catch (error: any) {
-    // Handle authentication errors gracefully
-    if (error?.response?.data?.error === 'invalid_grant') {
-      const errorMsg = `❌ Google Calendar authentication failed for ${calendarId}: Token expired or revoked. Please re-authenticate using 'npm run setup-calendar'`;
-      console.error(errorMsg);
-      await notifyAdmin(errorMsg);
-    } else if (error?.code === 404) {
-      const errorMsg = `❌ Calendar not found: ${calendarId}`;
-      console.error(errorMsg);
-      await notifyAdmin(errorMsg);
-    } else {
-      const errorMsg = `❌ Error fetching calendar events for ${calendarId}: ${error?.message || 'Unknown error'}`;
-      console.error(errorMsg);
-      await notifyAdmin(errorMsg);
+    // Only notify about auth errors once per calendar
+    if (!authErrorsNotified.has(calendarId)) {
+      authErrorsNotified.add(calendarId);
+      
+      if (error?.response?.data?.error === 'invalid_grant') {
+        const errorMsg = `Google Calendar authentication failed for ${calendarId}: Token expired or revoked. Please re-authenticate using 'npm run setup-calendar'`;
+        await logError(errorMsg, 'Calendar Authentication', true);
+      } else if (error?.code === 404) {
+        const errorMsg = `Calendar not found: ${calendarId}. It may have been deleted.`;
+        await logError(errorMsg, 'Calendar Not Found', true);
+      } else if (error?.code === 'ENOTFOUND' || error?.code === 'ETIMEDOUT') {
+        const errorMsg = `Network error while fetching calendar ${calendarId}. Check internet connection.`;
+        await logError(errorMsg, 'Calendar Network Error', true);
+      } else {
+        const errorMsg = `Error fetching calendar events for ${calendarId}: ${error?.message || 'Unknown error'}`;
+        await logError(error, 'Calendar Fetch Error', true);
+      }
     }
     return [];
   }
@@ -95,6 +94,7 @@ async function fetchCalendarEvents(calendarId: string): Promise<CalendarEvent[]>
 
 /**
  * Detect changes in calendar events
+ * Excludes "created" events (new tasks don't require justification)
  */
 function detectEventChanges(
   guildId: string,
@@ -107,6 +107,11 @@ function detectEventChanges(
 
   // Check for deleted events
   for (const [eventId, oldEvent] of oldEvents.entries()) {
+    if (new Date(oldEvent.start).getDate() !== new Date().getDate()) {
+      // Skip events not from today
+      continue;
+    }
+
     if (!newEventsMap.has(eventId)) {
       changes.push({
         eventId,
@@ -123,14 +128,10 @@ function detectEventChanges(
     const oldEvent = oldEvents.get(newEvent.id);
 
     if (!oldEvent) {
-      // New event
-      changes.push({
-        eventId: newEvent.id,
-        eventTitle: newEvent.summary,
-        changeType: 'created',
-        oldValue: '',
-        newValue: JSON.stringify({ summary: newEvent.summary, start: newEvent.start, end: newEvent.end }),
-      });
+      // New event - don't ask for justification for created tasks
+      // This is intentional task creation, not a modification
+      // Skip logging as a "change" that needs justification
+      continue;
     } else {
       // Check for modifications
       if (oldEvent.summary !== newEvent.summary) {

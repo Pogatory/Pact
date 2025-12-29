@@ -4,6 +4,7 @@ import path from 'path';
 import dotenv from 'dotenv';
 import { initDatabase } from './database/db';
 import { startCalendarMonitoring } from './services/calendarService';
+import { initErrorLogger, logError } from './utils/errorLogger';
 
 dotenv.config();
 
@@ -62,19 +63,63 @@ for (const file of eventFiles) {
 // Initialize database
 initDatabase();
 
+// Load config for admin user ID
+const configPath = path.join(__dirname, '..', 'config.json');
+let adminUserId: string | undefined;
+try {
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+  adminUserId = config.adminUserId;
+} catch (error) {
+  console.error('❌ Error loading config.json:', error);
+}
+
 // Start calendar monitoring and daily summaries when ready
 client.once('ready', () => {
+  console.log('✅ Bot is ready!');
+  
+  // Initialize error logger
+  if (adminUserId) {
+    initErrorLogger(client, adminUserId);
+    console.log('✅ Error logger initialized');
+  }
+  
+  // Set cached client for session service
+  const { setCachedClient } = require('./services/sessionService');
+  setCachedClient(client);
+  
   startCalendarMonitoring(client);
   
   const { startDailySummaryScheduler } = require('./services/summaryService');
   startDailySummaryScheduler(client);
 });
 
-// Login
+// Handle network errors gracefully
+client.on('error', async (error) => {
+  await logError(error, 'Discord Client Error', true);
+});
+
+process.on('unhandledRejection', async (error: Error) => {
+  await logError(error, 'Unhandled Promise Rejection', true);
+});
+
+process.on('uncaughtException', async (error: Error) => {
+  await logError(error, 'Uncaught Exception', true);
+  // Give time for error to be logged and sent
+  setTimeout(() => process.exit(1), 2000);
+});
+
+// Login with error handling
 const token = process.env.DISCORD_TOKEN;
 if (!token) {
   console.error('❌ DISCORD_TOKEN is not set in environment variables');
   process.exit(1);
 }
 
-client.login(token);
+client.login(token).catch(async (error) => {
+  console.error('❌ Failed to login:', error);
+  if (error.code === 'ETIMEDOUT' || error.code === 'ENOTFOUND') {
+    console.error('❌ Network connection error. Please check your internet connection.');
+  }
+  await logError(error, 'Bot Login Failed', true);
+  process.exit(1);
+});

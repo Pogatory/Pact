@@ -15,6 +15,8 @@ import path from 'path';
 const sessionTimeouts = new Map<string, { ping?: NodeJS.Timeout; final?: NodeJS.Timeout }>();
 const sessionMessages = new Map<string, string>(); // userId -> messageId
 const breakTimeouts = new Map<string, { reminder?: NodeJS.Timeout; timeout?: NodeJS.Timeout }>(); // userId -> break timers
+const twoHourBreakReminders = new Map<string, NodeJS.Timeout>(); // userId -> reminder timeout
+let cachedClient: Client | null = null; // Store client reference for use in cancelBreakTimeout
 
 function loadConfig(): Config {
   const configPath = path.join(__dirname, '..', '..', 'config.json');
@@ -105,9 +107,124 @@ export async function logSessionStart(
     // Update database with message ID
     db.run('UPDATE sessions SET log_message_id = ? WHERE id = ?', [message.id, sessionId]);
     
+    // Schedule 2-hour break reminder
+    schedule2HourBreakReminder(client, guildId, userId, db);
+    
     console.log(`📋 Logged session start for ${userName} (ID: ${sessionId})`);
   } catch (error) {
     console.error('Error logging session start:', error);
+  }
+}
+
+/**
+ * Schedule a reminder for 2 hours since last break
+ */
+async function schedule2HourBreakReminder(
+  client: Client,
+  guildId: string,
+  userId: string,
+  db: any
+): Promise<void> {
+  try {
+    // Clear existing reminder if any
+    if (twoHourBreakReminders.has(userId)) {
+      clearTimeout(twoHourBreakReminders.get(userId)!);
+      twoHourBreakReminders.delete(userId);
+    }
+
+    // Get the last break or session start time
+    const lastBreak: any = await new Promise((resolve, reject) => {
+      db.get(
+        'SELECT end_time FROM breaks WHERE user_id = ? AND end_time IS NOT NULL ORDER BY end_time DESC LIMIT 1',
+        [userId],
+        (err: Error, row: any) => {
+          if (err) reject(err);
+          else resolve(row);
+        }
+      );
+    });
+
+    const session: any = await new Promise((resolve, reject) => {
+      db.get(
+        'SELECT join_time FROM sessions WHERE user_id = ? AND leave_time IS NULL ORDER BY join_time DESC LIMIT 1',
+        [userId],
+        (err: Error, row: any) => {
+          if (err) reject(err);
+          else resolve(row);
+        }
+      );
+    });
+
+    if (!session) return; // No active session
+
+    // Calculate when to send reminder (2 hours after last break or session start)
+    const referenceTime = lastBreak?.end_time 
+      ? new Date(lastBreak.end_time)
+      : new Date(session.join_time);
+    
+    const twoHoursLater = new Date(referenceTime.getTime() + 2 * 60 * 60 * 1000);
+    const now = new Date();
+    const timeUntilReminder = twoHoursLater.getTime() - now.getTime();
+
+    // Only schedule if reminder is in the future
+    if (timeUntilReminder > 0) {
+      const timeout = setTimeout(async () => {
+        try {
+          // Check if user still has active session and no recent break
+          const stillActive: any = await new Promise((resolve, reject) => {
+            db.get(
+              'SELECT * FROM sessions WHERE user_id = ? AND leave_time IS NULL',
+              [userId],
+              (err: Error, row: any) => {
+                if (err) reject(err);
+                else resolve(row);
+              }
+            );
+          });
+
+          if (!stillActive) return; // Session ended
+
+          // Check if they took a break in the meantime
+          const recentBreak: any = await new Promise((resolve, reject) => {
+            db.get(
+              'SELECT end_time FROM breaks WHERE user_id = ? AND end_time > ? ORDER BY end_time DESC LIMIT 1',
+              [userId, referenceTime.toISOString()],
+              (err: Error, row: any) => {
+                if (err) reject(err);
+                else resolve(row);
+              }
+            );
+          });
+
+          if (recentBreak) return; // They took a break already
+
+          // Send reminder
+          const config = loadConfig();
+          const guildConfig = config.guilds[guildId];
+          
+          if (!guildConfig?.logChannelId) return;
+
+          const guild = client.guilds.cache.get(guildId);
+          if (!guild) return;
+
+          const logChannel = guild.channels.cache.get(guildConfig.logChannelId) as TextChannel;
+          if (!logChannel) return;
+
+          await logChannel.send(
+            `☕ <@${userId}> You've been focusing for 2 hours! Consider taking a break to maintain your productivity. 🌟`
+          );
+          
+          twoHourBreakReminders.delete(userId);
+        } catch (error) {
+          console.error('Error in 2-hour break reminder:', error);
+        }
+      }, timeUntilReminder);
+
+      twoHourBreakReminders.set(userId, timeout);
+      console.log(`⏰ Scheduled 2-hour break reminder for user ${userId} in ${Math.floor(timeUntilReminder / 1000 / 60)} minutes`);
+    }
+  } catch (error) {
+    console.error('Error scheduling 2-hour break reminder:', error);
   }
 }
 
@@ -734,6 +851,12 @@ export function scheduleBreakEnd(
     if (timers.reminder) clearTimeout(timers.reminder);
     if (timers.timeout) clearTimeout(timers.timeout);
   }
+  
+  // Clear 2-hour break reminder when user takes a break
+  if (twoHourBreakReminders.has(userId)) {
+    clearTimeout(twoHourBreakReminders.get(userId)!);
+    twoHourBreakReminders.delete(userId);
+  }
 
   const timers: { reminder?: NodeJS.Timeout; timeout?: NodeJS.Timeout } = {};
 
@@ -832,6 +955,19 @@ export function cancelBreakTimeout(guildId: string, userId: string): void {
     if (timers.timeout) clearTimeout(timers.timeout);
     breakTimeouts.delete(breakKey);
   }
+  
+  // Reschedule 2-hour break reminder when user returns from break
+  // The reminder will be scheduled from the break end time
+  const db = getDb();
+  if (cachedClient) {
+    schedule2HourBreakReminder(cachedClient, guildId, userId, db).catch(err => {
+      console.error('Error rescheduling 2-hour break reminder:', err);
+    });
+  }
+}
+
+export function setCachedClient(client: Client): void {
+  cachedClient = client;
 }
 
 /**

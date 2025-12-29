@@ -1,7 +1,7 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
 import { getDb } from '../database/db';
 import { loadConfig } from '../utils/timeUtils';
-import { isLateForEvent } from '../utils/lateDetection';
+import { isLateForTaskGroup } from '../utils/lateDetection';
 
 export const data = new SlashCommandBuilder()
   .setName('progress')
@@ -117,6 +117,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     }
 
     // Group sessions by task
+    // Use task_id as key to prevent combining tasks with same name but different events
     const taskMap = new Map<string, {
       name: string;
       startTime?: Date;
@@ -124,10 +125,12 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       totalDuration: number;
       completed: boolean;
       late: boolean;
+      eventInstances: Array<{ id: string; start: Date }>; // Track all event instances for this task
     }>();
 
     for (const session of sessions) {
-      const taskKey = session.task_id || 'no_task';
+      // Use task_id and task_name combination to prevent merging different events with same name
+      const taskKey = session.task_id ? `${session.task_id}_${session.task_name || 'unnamed'}` : 'no_task';
       
       if (!taskMap.has(taskKey)) {
         taskMap.set(taskKey, {
@@ -137,11 +140,23 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
           totalDuration: 0,
           completed: false,
           late: false,
+          eventInstances: [],
         });
       }
 
       const task = taskMap.get(taskKey)!;
       task.sessions.push(session);
+      
+      // Track event instances for late detection
+      if (session.task_id && session.task_start_time) {
+        const existingInstance = task.eventInstances.find(e => e.id === session.task_id);
+        if (!existingInstance) {
+          task.eventInstances.push({
+            id: session.task_id,
+            start: new Date(session.task_start_time),
+          });
+        }
+      }
       
       const duration = session.duration_minutes || 
         (session.leave_time ? Math.floor((new Date(session.leave_time).getTime() - new Date(session.join_time).getTime()) / (1000 * 60)) : 0);
@@ -150,14 +165,13 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       if (session.completion_type === 'finished') {
         task.completed = true;
       }
+    }
 
-      // Check if late (joined more than 5 minutes after scheduled time)
-      if (session.task_start_time) {
-        const joinTime = new Date(session.join_time);
-        const taskTime = new Date(session.task_start_time);
-        if (isLateForEvent(joinTime, taskTime)) {
-          task.late = true;
-        }
+    // Determine late status using isLateForTaskGroup for tasks with multiple blocks
+    for (const [taskKey, task] of taskMap.entries()) {
+      if (task.eventInstances.length > 0) {
+        const now = new Date();
+        task.late = isLateForTaskGroup(task.sessions, task.eventInstances, now);
       }
     }
 
