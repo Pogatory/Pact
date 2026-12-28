@@ -1,8 +1,20 @@
 {
   "reminderDelayMinutes": 3,
+  "sessionPolicy": {
+    "minMinutes": 10,
+    "maxMinutes": 300
+  },
+  "ai": {
+    "enabled": true,
+    "model": "nvidia/nemotron-3.5-super-vl:free",
+    "historyLimit": 10,
+    "followUpMessages": 10,
+    "reasoning": "medium"
+  },
   "guilds": {
     "EXAMPLE_GUILD_ID": {
       "voiceChannelId": "VOICE_CHANNEL_ID",
+      "logChannelId": "LOG_CHANNEL_ID",
       "googleCalendar": {
         "user1": {
           "calendarId": "user1_calendar_id@group.calendar.google.com",

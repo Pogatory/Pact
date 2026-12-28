@@ -9,6 +9,19 @@ import path from 'path';
 import { Config } from '../types';
 import { getAuthUrl } from '../services/googleAuth';
 
+function isPlaceholderCalendarId(value?: string | null): boolean {
+  if (!value) return true;
+
+  const normalized = value.trim().toLowerCase();
+  return normalized === ''
+    || normalized.includes('example')
+    || normalized.includes('placeholder')
+    || normalized.includes('voice_channel_id')
+    || normalized.includes('discord_user_id')
+    || normalized.includes('user1_')
+    || normalized.includes('calendar_id');
+}
+
 export const data = new SlashCommandBuilder()
   .setName('calendar')
   .setDescription('Manage Google Calendar integration')
@@ -129,6 +142,14 @@ async function handleAdd(interaction: ChatInputCommandInteraction): Promise<void
   const calendarId = interaction.options.getString('calendar_id', true);
   const user = interaction.options.getUser('user', true);
   const label = interaction.options.getString('label') || 'default';
+
+  if (isPlaceholderCalendarId(calendarId)) {
+    await interaction.reply({
+      content: '❌ Please provide a real Google Calendar ID (for example, an email address like name@group.calendar.google.com).',
+      ephemeral: true,
+    });
+    return;
+  }
 
   // Load config
   const configPath = path.join(__dirname, '..', '..', 'config.json');

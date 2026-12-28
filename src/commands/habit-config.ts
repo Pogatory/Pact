@@ -4,6 +4,7 @@ import {
   EmbedBuilder,
 } from 'discord.js';
 import { getDb } from '../database/db';
+import { getUserTimeZone } from '../utils/timezone';
 
 function parseTime(timeStr: string): number | null {
   // Parse formats like "9:00", "09:00", "17:30"
@@ -58,6 +59,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const lateTimeStr = interaction.options.getString('late_time');
 
     const db = getDb();
+    const timezone = await getUserTimeZone(userId, guildId);
 
     // If no options provided, show current settings
     if (!earlyTimeStr && !lateTimeStr) {
@@ -98,14 +100,17 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         embed.setDescription('No habit settings configured yet.\n\nUse the options to set your early and late submission times.');
       }
 
-      embed.addFields({
-        name: 'ℹ️ How it works',
-        value: 
-          '• Submit **before early time** → Get a gacha roll for tokens!\n' +
-          '• Submit **after late time** → Submission marked as late\n' +
-          '• Submit **between times** → Regular submission (no gacha)',
-        inline: false
-      });
+      embed.addFields(
+        { name: '🌐 Timezone', value: `${timezone} (change with \`/timezone set\`)`, inline: false },
+        {
+          name: 'ℹ️ How it works',
+          value:
+            '• Submit **before early time** → Get a gacha roll for tokens!\n' +
+            '• Submit **after late time** → Submission marked as late\n' +
+            '• Submit **between times** → Regular submission (no gacha)',
+          inline: false
+        }
+      );
 
       await interaction.reply({ embeds: [embed], ephemeral: true });
       return;
@@ -203,7 +208,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const embed = new EmbedBuilder()
       .setColor(0x57f287)
       .setTitle('✅ Habit Settings Updated')
-      .setDescription('Your habit tracker configuration has been saved:');
+      .setDescription(`Your habit tracker configuration has been saved (times use your timezone: ${timezone}):`);
 
     const finalEarly = earlyMinutes ?? existingSettings?.early_time_minutes;
     const finalLate = lateMinutes ?? existingSettings?.late_time_minutes;

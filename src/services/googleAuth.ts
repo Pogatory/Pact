@@ -4,10 +4,12 @@ import path from 'path';
 import { OAuth2Client } from 'google-auth-library';
 
 const SCOPES = ['https://www.googleapis.com/auth/calendar.readonly'];
-const TOKEN_PATH = path.join(process.cwd(), 'token.json');
-const CREDENTIALS_PATH = path.join(process.cwd(), 'credentials.json');
+const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
+const TOKEN_PATH = path.join(PROJECT_ROOT, 'token.json');
+const CREDENTIALS_PATH = path.join(PROJECT_ROOT, 'credentials.json');
 
 let oauth2Client: OAuth2Client | null = null;
+let calendarClient: calendar_v3.Calendar | null = null;
 
 /**
  * Load or create OAuth2 client for Google Calendar API
@@ -31,6 +33,15 @@ export async function getAuthClient(): Promise<OAuth2Client> {
   if (fs.existsSync(TOKEN_PATH)) {
     const token = JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf-8'));
     oauth2Client.setCredentials(token);
+    // Persist refreshed tokens so the bot keeps working across restarts
+    oauth2Client.on('tokens', (newTokens) => {
+      try {
+        const existing = fs.existsSync(TOKEN_PATH) ? JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf-8')) : {};
+        fs.writeFileSync(TOKEN_PATH, JSON.stringify({ ...existing, ...newTokens }));
+      } catch (error) {
+        console.error('Failed to persist refreshed Google token:', error);
+      }
+    });
   } else {
     throw new Error(
       '❌ token.json not found. Run the authorization flow first to generate a token.'
@@ -68,13 +79,17 @@ export async function getTokenFromCode(code: string): Promise<void> {
 
   const { tokens } = await tempClient.getToken(code);
   fs.writeFileSync(TOKEN_PATH, JSON.stringify(tokens));
+  oauth2Client = null;
+  calendarClient = null;
   console.log('✅ Token stored to', TOKEN_PATH);
 }
 
 /**
- * Get calendar client
+ * Get cached calendar client
  */
 export async function getCalendarClient(): Promise<calendar_v3.Calendar> {
+  if (calendarClient) return calendarClient;
   const auth = await getAuthClient();
-  return google.calendar({ version: 'v3', auth });
+  calendarClient = google.calendar({ version: 'v3', auth });
+  return calendarClient;
 }

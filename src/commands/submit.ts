@@ -4,6 +4,13 @@ import {
   EmbedBuilder,
 } from 'discord.js';
 import { getDb } from '../database/db';
+import {
+  formatDateInTimeZone,
+  formatTimeInTimeZone,
+  getDayBoundsInTimeZone,
+  getMinutesOfDayInTimeZone,
+  getUserTimeZone,
+} from '../utils/timezone';
 
 // Gacha rates: 65% 0, 25% 1, 9.4% 2, 0.6% 10
 function rollTokens(): number {
@@ -126,14 +133,14 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     });
 
     const now = new Date();
-    const todayStart = new Date(now);
-    todayStart.setHours(0, 0, 0, 0);
+    const timezone = await getUserTimeZone(userId, guildId);
+    const { start: todayStart, end: todayEnd } = getDayBoundsInTimeZone(now, timezone);
 
-    // Check if already submitted today
+    // Check if already submitted today (in the user's timezone)
     const existingSubmission: any = await new Promise((resolve, reject) => {
       db.get(
-        'SELECT * FROM habit_submissions WHERE user_id = ? AND guild_id = ? AND submission_time >= ?',
-        [userId, guildId, todayStart.toISOString()],
+        'SELECT * FROM habit_submissions WHERE user_id = ? AND guild_id = ? AND submission_time >= ? AND submission_time < ?',
+        [userId, guildId, todayStart.toISOString(), todayEnd.toISOString()],
         (err, row) => {
           if (err) reject(err);
           else resolve(row);
@@ -154,7 +161,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     let tokensEarned = 0;
 
     if (settings) {
-      const currentTime = now.getHours() * 60 + now.getMinutes();
+      // The configured early/late times are interpreted in the user's timezone
+      const currentTime = getMinutesOfDayInTimeZone(now, timezone);
       
       // 5-minute grace period for early submissions
       if (settings.early_time_minutes) {
@@ -222,8 +230,9 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       .setDescription(`<@${userId}> submitted their daily habit tracker!`)
       .setImage(attachment.url)
       .addFields(
-        { name: '📅 Date', value: now.toLocaleDateString(), inline: true },
-        { name: '⏰ Time', value: now.toLocaleTimeString(), inline: true }
+        { name: '📅 Date', value: formatDateInTimeZone(now, timezone), inline: true },
+        { name: '⏰ Time', value: formatTimeInTimeZone(now, timezone), inline: true },
+        { name: '🌐 Timezone', value: timezone, inline: true }
       )
       .setTimestamp();
 

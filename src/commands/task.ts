@@ -1,9 +1,8 @@
 import { CommandInteraction, SlashCommandBuilder, ActionRowBuilder, StringSelectMenuBuilder } from 'discord.js';
 import { getDb } from '../database/db';
-import { loadConfig } from '../utils/timeUtils';
-import { google } from 'googleapis';
-import fs from 'fs';
-import path from 'path';
+import { dbGet } from '../database/helpers';
+import { loadConfig } from '../utils/config';
+import { formatTimeInTimeZone, getDayBoundsInTimeZone, getUserTimeZone } from '../utils/timezone';
 
 export const data = new SlashCommandBuilder()
   .setName('task')
@@ -17,19 +16,14 @@ export async function execute(interaction: CommandInteraction): Promise<void> {
     }
 
     const userId = interaction.user.id;
+    const guildId = interaction.guildId;
     const db = getDb();
 
-    // Check for active session
-    const session: any = await new Promise((resolve, reject) => {
-      db.get(
-        'SELECT * FROM sessions WHERE user_id = ? AND leave_time IS NULL ORDER BY join_time DESC LIMIT 1',
-        [userId],
-        (err, row) => {
-          if (err) reject(err);
-          else resolve(row);
-        }
-      );
-    });
+    const session = await dbGet<any>(
+      db,
+      'SELECT * FROM sessions WHERE user_id = ? AND leave_time IS NULL ORDER BY join_time DESC LIMIT 1',
+      [userId]
+    );
 
     if (!session) {
       await interaction.reply({
@@ -39,10 +33,7 @@ export async function execute(interaction: CommandInteraction): Promise<void> {
       return;
     }
 
-    // Load config to get user's calendars
-    const config = loadConfig();
-    const guildConfig = config.guilds[interaction.guildId];
-
+    const guildConfig = loadConfig().guilds[guildId];
     if (!guildConfig?.googleCalendar) {
       await interaction.reply({
         content: '❌ No calendars configured. Use `/calendar add` first!',
@@ -52,7 +43,7 @@ export async function execute(interaction: CommandInteraction): Promise<void> {
     }
 
     const userCalendars = Object.entries(guildConfig.googleCalendar)
-      .filter(([label, cal]: [string, any]) => cal.userId === userId)
+      .filter(([, cal]: [string, any]) => cal.userId === userId)
       .map(([label, cal]: [string, any]) => ({ ...cal, label }));
 
     if (userCalendars.length === 0) {
@@ -63,19 +54,15 @@ export async function execute(interaction: CommandInteraction): Promise<void> {
       return;
     }
 
-    // Fetch today's events from user's calendars
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    const timezone = await getUserTimeZone(userId, guildId);
+    const { start: today, end: tomorrow } = getDayBoundsInTimeZone(new Date(), timezone);
 
     const events: any[] = [];
+    const { getCalendarClient } = require('../services/googleAuth');
+    const calendar = await getCalendarClient();
 
     for (const userCal of userCalendars) {
       try {
-        const { getCalendarClient } = require('../services/googleAuth');
-        const calendar = await getCalendarClient();
-
         const response = await calendar.events.list({
           calendarId: userCal.calendarId,
           timeMin: today.toISOString(),
@@ -85,14 +72,16 @@ export async function execute(interaction: CommandInteraction): Promise<void> {
         });
 
         if (response.data.items) {
-          response.data.items.forEach((event: any) => {
+          for (const event of response.data.items) {
+            // Only timed events (all-day events have no start.dateTime)
+            if (!event.start?.dateTime) continue;
             events.push({
               id: event.id,
               summary: event.summary || 'Untitled',
-              start: event.start?.dateTime || event.start?.date,
+              start: event.start.dateTime,
               calendarLabel: userCal.label,
             });
-          });
+          }
         }
       } catch (error) {
         console.error(`Error fetching events from ${userCal.label}:`, error);
@@ -101,47 +90,53 @@ export async function execute(interaction: CommandInteraction): Promise<void> {
 
     if (events.length === 0) {
       await interaction.reply({
-        content: '📅 No tasks found on your calendar for today!',
+        content: '📅 No timed tasks found on your calendar for today!',
         ephemeral: true,
       });
       return;
     }
 
-    // Create select menu with tasks
     const options = events.slice(0, 25).map((event) => {
       const startTime = new Date(event.start);
-      const timeStr = startTime.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-      
-      // Truncate long task IDs and names to fit within Discord limits
-      const taskId = event.id.substring(0, 30);
-      const taskName = event.summary.substring(0, 40);
-      const value = `${taskId}|${taskName}|${event.start}`.substring(0, 100);
-      
+      const timeStr = formatTimeInTimeZone(startTime, timezone);
+
+      // Value format: "<eventId>|<epochMs>|<name>", capped at Discord's 100 chars.
+      // Name is sanitized so "|" cannot corrupt parsing.
+      const idPart = String(event.id).slice(0, 36);
+      const startMs = startTime.getTime();
+      const cleanName = String(event.summary).replace(/\|/g, '/');
+      const fixedLen = idPart.length + String(startMs).length + 2;
+      const namePart = cleanName.slice(0, Math.max(0, 100 - fixedLen));
+      const value = `${idPart}|${startMs}|${namePart}`;
+
       return {
-        label: event.summary.substring(0, 100),
-        description: `${timeStr} - ${event.calendarLabel}`.substring(0, 100),
-        value: value,
+        label: String(event.summary).slice(0, 100),
+        description: `${timeStr} - ${event.calendarLabel}`.slice(0, 100),
+        value,
       };
     });
 
-    const row = new ActionRowBuilder<StringSelectMenuBuilder>()
-      .addComponents(
-        new StringSelectMenuBuilder()
-          .setCustomId('select_task')
-          .setPlaceholder('Choose a task from your calendar')
-          .addOptions(options)
-      );
+    const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId('select_task')
+        .setPlaceholder('Choose a task from your calendar')
+        .addOptions(options)
+    );
 
     await interaction.reply({
-      content: '📋 **Select Task**\n\nChoose which calendar task you\'re working on:',
+      content: `📋 **Select Task** (${timezone})\n\nChoose which calendar task you're working on:`,
       components: [row],
       ephemeral: false,
     });
   } catch (error) {
     console.error('Error in /task command:', error);
-    await interaction.reply({
-      content: '❌ An error occurred while fetching your tasks.',
-      ephemeral: true,
-    });
+    if (interaction.replied || interaction.deferred) {
+      await interaction.followUp({ content: '❌ An error occurred while fetching your tasks.', ephemeral: true }).catch(() => undefined);
+    } else {
+      await interaction.reply({
+        content: '❌ An error occurred while fetching your tasks.',
+        ephemeral: true,
+      });
+    }
   }
 }

@@ -1,5 +1,6 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
 import { getDb } from '../database/db';
+import { formatTimeInTimeZone, getUserTimeZone } from '../utils/timezone';
 
 export const data = new SlashCommandBuilder()
   .setName('justify')
@@ -19,6 +20,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const userId = interaction.user.id;
     const guildId = interaction.guildId!;
     const reason = interaction.options.getString('reason', true);
+    const timezone = await getUserTimeZone(userId, guildId);
 
     const db = getDb();
 
@@ -117,8 +119,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
                   case 'deleted': return `➖ Deleted: ${c.event_title}`;
                   case 'title_changed': return `✏️ Renamed: ${c.old_value} → ${c.new_value}`;
                   case 'time_changed':
-                    const oldT = new Date(c.old_value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-                    const newT = new Date(c.new_value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+                    const oldT = formatTimeInTimeZone(c.old_value, timezone);
+                    const newT = formatTimeInTimeZone(c.new_value, timezone);
                     return `🕐 ${c.event_title}: ${oldT} → ${newT}`;
                   default: return `• ${c.event_title}`;
                 }
@@ -175,8 +177,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
             desc = `✏️ Renamed: ${c.old_value} → ${c.new_value}`;
             break;
           case 'time_changed':
-            const oldTime = new Date(c.old_value).toLocaleString('en-US', { hour: '2-digit', minute: '2-digit' });
-            const newTime = new Date(c.new_value).toLocaleString('en-US', { hour: '2-digit', minute: '2-digit' });
+            const oldTime = formatTimeInTimeZone(c.old_value, timezone);
+            const newTime = formatTimeInTimeZone(c.new_value, timezone);
             desc = `🕐 ${c.event_title}: ${oldTime} → ${newTime}`;
             break;
         }

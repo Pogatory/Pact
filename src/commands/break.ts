@@ -69,6 +69,9 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       .setFooter({ text: 'Flowmodoro Framework' })
       .setTimestamp();
 
+    // Values must match what handleBreakSelection expects (short_<minutes>,
+    // long_<minutes>, custom). The old values encoded the focus duration in
+    // the middle, which made the handler use the wrong break length.
     const selectMenu = new StringSelectMenuBuilder()
       .setCustomId('break_duration')
       .setPlaceholder('Select break duration')
@@ -76,19 +79,19 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         {
           label: `Short Break (${shortBreak} min)`,
           description: '20% of your focus time',
-          value: `short_${focusDurationMinutes}_${shortBreak}`,
+          value: `short_${shortBreak}`,
           emoji: '⚡',
         },
         {
           label: `Long Break (${longBreak} min)`,
           description: '60% of your focus time',
-          value: `long_${focusDurationMinutes}_${longBreak}`,
+          value: `long_${longBreak}`,
           emoji: '🌙',
         },
         {
           label: 'Custom Duration',
           description: 'Set your own break time',
-          value: `custom_${focusDurationMinutes}`,
+          value: 'custom',
           emoji: '✏️',
         },
       ]);

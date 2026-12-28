@@ -4,6 +4,7 @@ import {
 } from 'discord.js';
 import { completeSession, cancelSessionTimeout } from '../services/sessionService';
 import { getActiveSession } from '../database/queries';
+import { getSessionPolicy } from '../utils/config';
 
 export const data = new SlashCommandBuilder()
   .setName('stop')
@@ -57,9 +58,13 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const hours = Math.floor(duration / 60);
     const minutes = duration % 60;
     const durationText = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+    const policy = getSessionPolicy();
+    const discarded = duration < policy.minMinutes || duration > policy.maxMinutes;
 
     await interaction.editReply({
-      content: `⏹️ Your focus session of **${durationText}** has been stopped and marked as unfinished.${reason ? `\n📝 Reason: ${reason}` : ''}`,
+      content: discarded
+        ? `🗑️ Your ${durationText} session was discarded because it was outside the tracked window (${policy.minMinutes}–${policy.maxMinutes} min) and is not counted in statistics.${reason ? `\n📝 Reason: ${reason}` : ''}`
+        : `⏹️ Your focus session of **${durationText}** has been stopped and marked as unfinished.${reason ? `\n📝 Reason: ${reason}` : ''}`,
     });
 
   } catch (error) {

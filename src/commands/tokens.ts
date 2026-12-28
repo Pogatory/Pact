@@ -4,6 +4,7 @@ import {
   EmbedBuilder,
 } from 'discord.js';
 import { getDb } from '../database/db';
+import { formatDateInTimeZone, getUserTimeZone } from '../utils/timezone';
 
 export const data = new SlashCommandBuilder()
   .setName('tokens')
@@ -22,6 +23,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const userId = interaction.user.id;
     const guildId = interaction.guildId;
     const db = getDb();
+    const timezone = await getUserTimeZone(userId, guildId);
 
     // Get token balance
     const tokenData: any = await new Promise((resolve, reject) => {
@@ -86,8 +88,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     if (recentSubmissions.length > 0) {
       const historyText = recentSubmissions
         .map(sub => {
-          const date = new Date(sub.submission_time);
-          const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+          const dateStr = formatDateInTimeZone(sub.submission_time, timezone, { month: 'short', day: 'numeric' });
           const lateIcon = sub.is_late ? '⚠️' : '✅';
           const tokenStr = sub.tokens_earned > 0 ? ` (+${sub.tokens_earned} 🪙)` : '';
           return `${lateIcon} ${dateStr}${tokenStr}`;

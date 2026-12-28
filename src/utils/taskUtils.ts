@@ -1,4 +1,5 @@
-import { loadConfig } from './timeUtils';
+import { loadConfig } from './config';
+import { getDayBoundsInTimeZone, getUserTimeZone } from './timezone';
 
 /**
  * Find current or upcoming task for a user from their calendars
@@ -14,7 +15,7 @@ export async function findCurrentOrUpcomingTask(guildId: string, userId: string)
     }
 
     const userCalendars = Object.entries(guildConfig.googleCalendar)
-      .filter(([label, cal]: [string, any]) => cal.userId === userId)
+      .filter(([, cal]: [string, any]) => cal.userId === userId)
       .map(([label, cal]: [string, any]) => ({ ...cal, label }));
 
     if (userCalendars.length === 0) {
@@ -23,17 +24,17 @@ export async function findCurrentOrUpcomingTask(guildId: string, userId: string)
 
     const now = new Date();
     const fifteenMinutesLater = new Date(now.getTime() + 15 * 60 * 1000);
-    const endOfDay = new Date();
-    endOfDay.setHours(23, 59, 59, 999);
+    const timezone = await getUserTimeZone(userId, guildId);
+    const { end: endOfDay } = getDayBoundsInTimeZone(now, timezone);
 
     let closestTask: any = null;
     let closestTimeDiff = Infinity;
 
+    const { getCalendarClient } = require('../services/googleAuth');
+    const calendar = await getCalendarClient();
+
     for (const userCal of userCalendars) {
       try {
-        const { getCalendarClient } = require('../services/googleAuth');
-        const calendar = await getCalendarClient();
-
         const response = await calendar.events.list({
           calendarId: userCal.calendarId,
           timeMin: now.toISOString(),
@@ -45,8 +46,11 @@ export async function findCurrentOrUpcomingTask(guildId: string, userId: string)
 
         if (response.data.items) {
           for (const event of response.data.items) {
-            const eventStart = new Date(event.start?.dateTime || event.start?.date);
-            const eventEnd = new Date(event.end?.dateTime || event.end?.date);
+            // Skip all-day events
+            if (!event.start?.dateTime || !event.end?.dateTime) continue;
+
+            const eventStart = new Date(event.start.dateTime);
+            const eventEnd = new Date(event.end.dateTime);
 
             // Check if event is currently happening
             if (now >= eventStart && now <= eventEnd) {

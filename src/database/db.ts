@@ -10,6 +10,9 @@ export function initDatabase(): void {
       console.error('Error opening database:', err);
     } else {
       console.log('Connected to SQLite database');
+      db.configure('busyTimeout', 5000);
+      db.run('PRAGMA journal_mode = WAL');
+      db.run('PRAGMA synchronous = NORMAL');
       createTables();
     }
   });
@@ -88,6 +91,8 @@ function createTables(): void {
         daily_summary_channel_id TEXT,
         personal_channel_id TEXT,
         timezone TEXT DEFAULT 'UTC',
+        last_summary_date TEXT,
+        dm_summary_enabled BOOLEAN DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
@@ -164,6 +169,81 @@ function createTables(): void {
       )
     `);
 
+    // Fleeting notes - personal notes with reminder/update notifications via DM
+    db.run(`
+      CREATE TABLE IF NOT EXISTS fleeting_notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        guild_id TEXT,
+        content TEXT NOT NULL,
+        priority TEXT DEFAULT 'medium',
+        status TEXT DEFAULT 'active',
+        reminder_at TEXT,
+        update_at TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Accountability settings - per-user productivity guardrails
+    db.run(`
+      CREATE TABLE IF NOT EXISTS accountability_settings (
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        enabled BOOLEAN DEFAULT 1,
+        completion_threshold INTEGER DEFAULT 80,
+        start_grace_minutes INTEGER DEFAULT 15,
+        daily_check_time TEXT DEFAULT '20:00',
+        not_started_enabled BOOLEAN DEFAULT 1,
+        completion_rate_enabled BOOLEAN DEFAULT 1,
+        habit_missed_enabled BOOLEAN DEFAULT 0,
+        lockdown_until TEXT,
+        lockdown_started_at TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, guild_id)
+      )
+    `);
+
+    // Accountability links - mutual partner links created after DM approval
+    db.run(`
+      CREATE TABLE IF NOT EXISTS accountability_links (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        partner_user_id TEXT NOT NULL,
+        requested_by TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        accepted_at DATETIME,
+        UNIQUE (user_id, partner_user_id)
+      )
+    `);
+
+    // Deduplication table for accountability notifications
+    db.run(`
+      CREATE TABLE IF NOT EXISTS accountability_alerts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        alert_key TEXT NOT NULL,
+        alert_type TEXT NOT NULL,
+        sent_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (user_id, alert_key)
+      )
+    `);
+
+    // Indexes for the queries that run on every session/paginated stats view
+    db.run('CREATE INDEX IF NOT EXISTS idx_sessions_user_join ON sessions(user_id, join_time)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_sessions_open ON sessions(user_id, leave_time)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_sessions_join_time ON sessions(join_time)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_breaks_user_start ON breaks(user_id, start_time)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_calendar_changes_user_detected ON calendar_changes(user_id, detected_at)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_habit_submissions_user ON habit_submissions(user_id, guild_id, submission_time)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_fleeting_notes_user_status ON fleeting_notes(user_id, status)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_fleeting_notes_due ON fleeting_notes(status, reminder_at, update_at)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_accountability_links_user ON accountability_links(user_id, status)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_accountability_links_partner ON accountability_links(partner_user_id, status)');
+
     // Migrate existing tables - add new columns if they don't exist
     db.all("PRAGMA table_info(user_settings)", [], (err, columns: any[]) => {
       if (!err && columns) {
@@ -172,6 +252,20 @@ function createTables(): void {
           db.run("ALTER TABLE user_settings ADD COLUMN personal_channel_id TEXT", (err) => {
             if (err) console.error('Error adding personal_channel_id column:', err);
             else console.log('Added personal_channel_id column to user_settings');
+          });
+        }
+        const hasLastSummaryDate = columns.some(col => col.name === 'last_summary_date');
+        if (!hasLastSummaryDate) {
+          db.run("ALTER TABLE user_settings ADD COLUMN last_summary_date TEXT", (err) => {
+            if (err) console.error('Error adding last_summary_date column:', err);
+            else console.log('Added last_summary_date column to user_settings');
+          });
+        }
+        const hasDmSummaryEnabled = columns.some(col => col.name === 'dm_summary_enabled');
+        if (!hasDmSummaryEnabled) {
+          db.run("ALTER TABLE user_settings ADD COLUMN dm_summary_enabled BOOLEAN DEFAULT 0", (err) => {
+            if (err) console.error('Error adding dm_summary_enabled column:', err);
+            else console.log('Added dm_summary_enabled column to user_settings');
           });
         }
       }

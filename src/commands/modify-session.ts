@@ -1,6 +1,13 @@
 import { ChatInputCommandInteraction, SlashCommandBuilder } from 'discord.js';
 import { getDb } from '../database/db';
+import { dbGet, dbRun } from '../database/helpers';
 import { logError } from '../utils/errorLogger';
+import {
+  addDaysToDateKey,
+  getDateKeyInTimeZone,
+  getUserTimeZone,
+  zonedDateTimeToUtcForDateKey,
+} from '../utils/timezone';
 
 export const data = new SlashCommandBuilder()
   .setName('modify-session')
@@ -8,7 +15,7 @@ export const data = new SlashCommandBuilder()
   .addStringOption(option =>
     option
       .setName('time')
-      .setDescription('Set end time with New York timezone (e.g. 14:30). Use HH:MM 24-hour format.')
+      .setDescription('New end time (HH:MM 24h) in your /timezone timezone (default UTC)')
       .setRequired(true)
   );
 
@@ -16,89 +23,84 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   try {
     await interaction.deferReply({ ephemeral: true });
 
+    if (!interaction.guildId) {
+      await interaction.editReply({ content: '❌ This command can only be used in a server.' });
+      return;
+    }
+
     const userId = interaction.user.id;
-    const timeInput = interaction.options.get('time', true).value as string;
+    const timeInput = interaction.options.getString('time', true).trim();
     const db = getDb();
 
-    if (!/^\d{1,2}:\d{2}$/.test(timeInput)) {
+    const match = timeInput.match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) {
       await interaction.editReply({
-        content:
-          "❌ Time format is invalid. Please use HH:MM format (e.g. 14:30).",
+        content: '❌ Time format is invalid. Please use HH:MM format (e.g. 14:30).',
       });
       return;
     }
 
-    // Get most recent completed session
-    const session: any = await new Promise((resolve, reject) => {
-      db.get(
-        'SELECT * FROM sessions WHERE user_id = ? AND leave_time IS NOT NULL ORDER BY leave_time DESC LIMIT 1',
-        [userId],
-        (err, row) => {
-          if (err) reject(err);
-          else resolve(row);
-        }
-      );
-    });
+    const inputHours = parseInt(match[1], 10);
+    const inputMinutes = parseInt(match[2], 10);
+    if (inputHours > 23 || inputMinutes > 59) {
+      await interaction.editReply({
+        content: '❌ Time is out of range. Use 00:00–23:59.',
+      });
+      return;
+    }
+
+    const session = await dbGet<any>(
+      db,
+      'SELECT * FROM sessions WHERE user_id = ? AND leave_time IS NOT NULL ORDER BY leave_time DESC LIMIT 1',
+      [userId]
+    );
 
     if (!session) {
-      await interaction.editReply({
-        content: '❌ No recent completed sessions found.',
-      });
+      await interaction.editReply({ content: '❌ No recent completed sessions found.' });
       return;
     }
 
-    // Check if session is within the last 24 hours
     const sessionEndTime = new Date(session.leave_time);
+    const sessionStartTime = new Date(session.join_time);
     const now = new Date();
     const hoursSince = (now.getTime() - sessionEndTime.getTime()) / (1000 * 60 * 60);
 
     if (hoursSince > 24) {
-      await interaction.editReply({
-        content: '❌ Can only modify sessions within the last 24 hours.',
-      });
+      await interaction.editReply({ content: '❌ Can only modify sessions within the last 24 hours.' });
       return;
     }
 
-    // Calculate new end time
-    const newEndTime = new Date(sessionEndTime);
-    const [inputHours, inputMinutes] = timeInput.split(':').map(Number);
-    newEndTime.setHours(inputHours, inputMinutes, 0, 0);
+    // Interpret the entered HH:MM in the user's timezone, on the local day the
+    // session ended. If that would be in the future, use the previous day.
+    const timezone = await getUserTimeZone(userId, interaction.guildId);
+    const endDateKey = getDateKeyInTimeZone(sessionEndTime, timezone);
+    let candidateDateKey = endDateKey;
+    let newEndTime = zonedDateTimeToUtcForDateKey(candidateDateKey, inputHours, inputMinutes, timezone);
 
-    // If new end time is in the future, adjust to previous day
-    if (newEndTime > now) {
-      newEndTime.setDate(newEndTime.getDate() - 1);
+    if (newEndTime.getTime() > now.getTime()) {
+      candidateDateKey = addDaysToDateKey(candidateDateKey, -1);
+      newEndTime = zonedDateTimeToUtcForDateKey(candidateDateKey, inputHours, inputMinutes, timezone);
     }
 
-    // Validate new end time
-    const sessionStartTime = new Date(session.join_time);
-    if (newEndTime <= sessionStartTime) {
+    if (newEndTime.getTime() <= sessionStartTime.getTime()) {
       await interaction.editReply({
         content: '❌ New end time cannot be before or equal to the session start time.',
       });
       return;
     }
 
-    if (newEndTime > now) {
-      await interaction.editReply({
-        content: '❌ New end time cannot be in the future.',
-      });
+    if (newEndTime.getTime() > now.getTime()) {
+      await interaction.editReply({ content: '❌ New end time cannot be in the future.' });
       return;
     }
 
-    // Calculate new duration
     const newDuration = Math.floor((newEndTime.getTime() - sessionStartTime.getTime()) / (1000 * 60));
 
-    // Update session
-    await new Promise<void>((resolve, reject) => {
-      db.run(
-        'UPDATE sessions SET leave_time = ?, duration_minutes = ? WHERE id = ?',
-        [newEndTime.toISOString(), newDuration, session.id],
-        (err) => {
-          if (err) reject(err);
-          else resolve();
-        }
-      );
-    });
+    await dbRun(
+      db,
+      'UPDATE sessions SET leave_time = ?, duration_minutes = ? WHERE id = ?',
+      [newEndTime.toISOString(), newDuration, session.id]
+    );
 
     const oldDuration = session.duration_minutes || 0;
     const durationChange = newDuration - oldDuration;
@@ -107,7 +109,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     await interaction.editReply({
       content: `✅ Session #${session.id} end time adjusted by ${Math.floor((newEndTime.getTime() - sessionEndTime.getTime()) / (1000 * 60))} minutes.\n` +
                `**New session duration**: ${newDuration} minutes (${changeSign}${durationChange} minutes change).\n` +
-               `**New end time:** <t:${Math.floor(newEndTime.getTime() / 1000)}:F>`
+               `**New end time:** <t:${Math.floor(newEndTime.getTime() / 1000)}:F> (${timezone})`,
     });
 
     console.log(`📝 User ${userId} modified session #${session.id} to new end time ${newEndTime.toISOString()}`);

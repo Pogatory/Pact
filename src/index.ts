@@ -1,4 +1,4 @@
-import { Client, GatewayIntentBits, Collection } from 'discord.js';
+import { Client, GatewayIntentBits, Collection, Partials } from 'discord.js';
 import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
@@ -26,8 +26,10 @@ const client = new Client({
     GatewayIntentBits.GuildVoiceStates,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildMembers, // Required for member.voice.channelId
+    GatewayIntentBits.GuildMembers, // Required for member.voice.channelId and server member info
+    GatewayIntentBits.DirectMessages, // Required for DM notifications and DM interactions
   ],
+  partials: [Partials.Channel, Partials.Message],
 }) as ExtendedClient;
 
 client.commands = new Collection();
@@ -84,13 +86,22 @@ client.once('ready', () => {
   }
   
   // Set cached client for session service
-  const { setCachedClient } = require('./services/sessionService');
+  const { setCachedClient, startSessionMaintenance } = require('./services/sessionService');
   setCachedClient(client);
-  
+
+  // Purge invalid (too short / too long) sessions now and every 15 minutes
+  startSessionMaintenance();
+
   startCalendarMonitoring(client);
   
   const { startDailySummaryScheduler } = require('./services/summaryService');
   startDailySummaryScheduler(client);
+
+  const { startNoteScheduler } = require('./services/noteService');
+  startNoteScheduler(client);
+
+  const { startAccountabilityScheduler } = require('./services/accountabilityService');
+  startAccountabilityScheduler(client);
 });
 
 // Handle network errors gracefully

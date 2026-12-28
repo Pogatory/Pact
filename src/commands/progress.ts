@@ -1,7 +1,12 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
 import { getDb } from '../database/db';
-import { loadConfig } from '../utils/timeUtils';
+import { loadConfig } from '../utils/config';
 import { isLateForTaskGroup } from '../utils/lateDetection';
+import {
+  formatTimeInTimeZone,
+  getDayBoundsInTimeZone,
+  resolveTimeZone,
+} from '../utils/timezone';
 
 export const data = new SlashCommandBuilder()
   .setName('progress')
@@ -34,15 +39,11 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       );
     });
 
-    const timezone = userSettings?.timezone || 'UTC';
+    const timezone = resolveTimeZone(userSettings?.timezone);
 
-    // Get today's date range in user's timezone
+    // Get today's date range in the user's timezone (proper UTC bounds)
     const now = new Date();
-    const userDate = new Date(now.toLocaleString('en-US', { timeZone: timezone }));
-    const startOfDay = new Date(userDate);
-    startOfDay.setHours(0, 0, 0, 0);
-    const endOfDay = new Date(userDate);
-    endOfDay.setHours(23, 59, 59, 999);
+    const { start: startOfDay, end: endOfDay } = getDayBoundsInTimeZone(now, timezone);
 
     // Get all sessions from today
     const sessions: any[] = await new Promise((resolve, reject) => {
@@ -50,7 +51,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         `SELECT * FROM sessions 
          WHERE user_id = ? 
          AND datetime(join_time) >= datetime(?)
-         AND datetime(join_time) <= datetime(?)
+         AND datetime(join_time) < datetime(?)
          ORDER BY join_time ASC`,
         [userId, startOfDay.toISOString(), endOfDay.toISOString()],
         (err, rows) => {
@@ -66,7 +67,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         `SELECT * FROM breaks 
          WHERE user_id = ? 
          AND datetime(start_time) >= datetime(?)
-         AND datetime(start_time) <= datetime(?)`,
+         AND datetime(start_time) < datetime(?)`,
         [userId, startOfDay.toISOString(), endOfDay.toISOString()],
         (err, rows) => {
           if (err) reject(err);
@@ -191,7 +192,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const embed = new EmbedBuilder()
       .setColor(0x5865f2)
       .setTitle('📊 Today\'s Focus Progress')
-      .setDescription(`Progress report for <@${userId}>`)
+      .setDescription(`Progress report for <@${userId}> • ${timezone}`)
       .setTimestamp();
 
     // Add overview
@@ -249,8 +250,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     if (missedTasks.length > 0) {
       const missedText = missedTasks.map(t => {
         const taskName = t.name.length > 20 ? t.name.substring(0, 17) + '...' : t.name;
-        const timeStr = t.startTime.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-        return `❌ ${taskName} (${timeStr})`;
+        const timeStr = t.startTime ? formatTimeInTimeZone(t.startTime, timezone) : '';
+        return `❌ ${taskName}${timeStr ? ` (${timeStr})` : ''}`;
       }).slice(0, 5).join('\n');
       
       embed.addFields({

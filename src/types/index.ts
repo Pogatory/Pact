@@ -6,9 +6,13 @@ export interface VoiceSession {
   leave_time?: string;
   duration_minutes?: number;
   task_description?: string;
+  task_id?: string;
+  task_name?: string;
+  task_start_time?: string;
   completed: boolean;
   completion_type?: 'finished' | 'stopped' | 'break' | 'timeout';
   completion_image_url?: string;
+  log_message_id?: string;
   created_at?: string;
 }
 
@@ -59,14 +63,39 @@ export interface CalendarConfig {
 export interface GuildConfig {
   voiceChannelId?: string;
   logChannelId?: string;
+  calendarJustificationsEnabled?: boolean;
+  voiceReminderEnabled?: boolean;
   googleCalendar?: {
     [key: string]: CalendarConfig;
   };
 }
 
+export type AiReasoningEffort = 'off' | 'low' | 'medium' | 'high';
+
+export interface ResolvedAiConfig {
+  enabled: boolean;
+  model: string;
+  historyLimit: number;
+  followUpMessages: number;
+  reasoning: AiReasoningEffort;
+  maxTokens: number;
+  systemPrompt?: string;
+}
+
+/**
+ * Sessions shorter than minMinutes (accidental joins) or longer than
+ * maxMinutes (AFK / forgotten sessions) are deleted and not counted in stats.
+ */
+export interface SessionPolicyConfig {
+  minMinutes?: number;
+  maxMinutes?: number;
+}
+
 export interface Config {
   reminderDelayMinutes: number;
   adminUserId?: string;
+  sessionPolicy?: SessionPolicyConfig;
+  ai?: ResolvedAiConfig;
   guilds: {
     [guildId: string]: GuildConfig;
   };
