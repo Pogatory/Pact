@@ -15,10 +15,15 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
+    if (!interaction.guildId) {
+      await interaction.reply({ content: '❌ This command can only be used in a server.', ephemeral: true });
+      return;
+    }
+
     await interaction.deferReply({ ephemeral: true });
 
     const userId = interaction.user.id;
-    const guildId = interaction.guildId!;
+    const guildId = interaction.guildId;
     const reason = interaction.options.getString('reason', true);
     const timezone = await getUserTimeZone(userId, guildId);
 
@@ -67,8 +72,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     // Update all changes in this group with the justification
     await new Promise<void>((resolve, reject) => {
       db.run(
-        'UPDATE calendar_changes SET justification = ? WHERE change_group_id = ?',
-        [reason, changeGroupId],
+        'UPDATE calendar_changes SET justification = ? WHERE change_group_id = ? AND user_id = ? AND guild_id = ?',
+        [reason, changeGroupId, userId, guildId],
         (err) => {
           if (err) reject(err);
           else resolve();
@@ -82,8 +87,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         // Get user's personal channel
         const userSettings: any = await new Promise((resolve, reject) => {
           db.get(
-            'SELECT personal_channel_id FROM user_settings WHERE user_id = ? AND guild_id = ?',
-            [userId, guildId],
+            'SELECT personal_channel_id FROM user_settings WHERE user_id = ?',
+            [userId],
             (err, row) => {
               if (err) reject(err);
               else resolve(row);

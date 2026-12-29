@@ -20,18 +20,23 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
+    if (!interaction.guildId) {
+      await interaction.reply({ content: '❌ This command can only be used in a server.', ephemeral: true });
+      return;
+    }
+
     await interaction.deferReply();
 
     const targetUser = interaction.options.getUser('user') || interaction.user;
     const userId = targetUser.id;
-    const guildId = interaction.guildId!;
+    const guildId = interaction.guildId;
 
     // Get user's timezone from settings, default to UTC
     const db = getDb();
-    const userSettings: any = await new Promise((resolve, reject) => {
+    const tzRow = await new Promise<any>((resolve, reject) => {
       db.get(
-        'SELECT timezone FROM user_settings WHERE user_id = ? AND guild_id = ?',
-        [userId, guildId],
+        'SELECT timezone FROM user_settings WHERE user_id = ?',
+        [userId],
         (err, row) => {
           if (err) reject(err);
           else resolve(row);
@@ -39,7 +44,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       );
     });
 
-    const timezone = resolveTimeZone(userSettings?.timezone);
+    const timezone = resolveTimeZone(tzRow?.timezone);
 
     // Get today's date range in the user's timezone (proper UTC bounds)
     const now = new Date();
@@ -176,13 +181,16 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       }
     }
 
-    // Find missed tasks (on calendar but no sessions)
+    // Find missed tasks (past calendar tasks with no sessions). Future
+    // tasks later today should not be marked as missed yet.
+    const nowForMissed = new Date();
     const missedTasks: any[] = [];
     for (const [eventId, event] of calendarEvents.entries()) {
-      const hasSession = Array.from(taskMap.values()).some(t => 
+      if (event.startTime && event.startTime.getTime() > nowForMissed.getTime()) continue;
+      const hasSession = Array.from(taskMap.values()).some(t =>
         t.name === event.name || sessions.some(s => s.task_id === eventId)
       );
-      
+
       if (!hasSession) {
         missedTasks.push(event);
       }

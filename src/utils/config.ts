@@ -9,6 +9,7 @@ export const DEFAULT_MAX_SESSION_MINUTES = 5 * 60; // 5 hours
 export const DEFAULT_REMINDER_DELAY_MINUTES = 3;
 
 export const DEFAULT_AI_MODEL = 'nvidia/nemotron-3.5-super-vl:free';
+export const DEFAULT_AI_DECISION_MODEL = 'perplexity/pplx-decider-v1.3:free';
 export const DEFAULT_AI_HISTORY_LIMIT = 10;
 export const DEFAULT_AI_FOLLOW_UP_MESSAGES = 10;
 export const DEFAULT_AI_REASONING: AiReasoningEffort = 'medium';
@@ -31,6 +32,7 @@ function defaultConfig(): Config {
     ai: {
       enabled: true,
       model: DEFAULT_AI_MODEL,
+      decisionModel: DEFAULT_AI_DECISION_MODEL,
       historyLimit: DEFAULT_AI_HISTORY_LIMIT,
       followUpMessages: DEFAULT_AI_FOLLOW_UP_MESSAGES,
       reasoning: DEFAULT_AI_REASONING,
@@ -53,6 +55,10 @@ function normalizeAiConfig(raw: any): ResolvedAiConfig {
       typeof ai.model === 'string' && ai.model.trim()
         ? ai.model.trim()
         : DEFAULT_AI_MODEL,
+    decisionModel:
+      typeof ai.decisionModel === 'string' && ai.decisionModel.trim()
+        ? ai.decisionModel.trim()
+        : DEFAULT_AI_DECISION_MODEL,
     historyLimit:
       Number.isFinite(historyRaw) && historyRaw >= 1
         ? Math.min(MAX_AI_HISTORY_LIMIT, Math.floor(historyRaw))

@@ -1,0 +1,312 @@
+import { getDb } from '../database/db';
+import { dbAll, dbGet, dbRun } from '../database/helpers';
+import { loadConfig } from '../utils/config';
+import { getUserTimeZone } from '../utils/timezone';
+import { formatNoteDateTime, parseUserDateTime } from '../utils/timeParsing';
+import { getCalendarEvents } from './calendarService';
+import { getDayBoundsInTimeZone } from '../utils/timezone';
+import { getUserStatsData } from './statsService';
+import {
+  addHabit,
+  completeHabit,
+  formatMinutesAsHHMM,
+  getActiveHabits,
+  getTodayCompletion,
+  isHabitSystemEnabled,
+  parseHHMMToMinutes,
+} from './customHabitService';
+
+export interface AiToolContext {
+  userId: string;
+  guildId: string;
+}
+
+export function getAiToolDefinitions(): any[] {
+  return [
+    {
+      type: 'function',
+      function: {
+        name: 'add_fleeting_note',
+        description: 'Create a fleeting note for the current user, with optional reminder and update check-in dates.',
+        parameters: {
+          type: 'object',
+          properties: {
+            content: { type: 'string', description: 'Note text' },
+            reminder: { type: 'string', description: 'Optional reminder date/time, e.g. "in 2h", "tomorrow 09:00", "2026-01-02 18:30"' },
+            update: { type: 'string', description: 'Optional update check-in date/time' },
+            priority: { type: 'string', enum: ['low', 'medium', 'high'], description: 'Note priority' },
+          },
+          required: ['content'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'list_fleeting_notes',
+        description: 'List the current user\'s fleeting notes.',
+        parameters: {
+          type: 'object',
+          properties: {
+            include_cleared: { type: 'boolean', description: 'Include cleared notes too' },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_focus_progress',
+        description: 'Get the current user\'s focus session statistics and progress summary.',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_today_calendar_tasks',
+        description: 'Get today\'s timed calendar tasks for the current user.',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'add_habit',
+        description: 'Add a habit to the current user\'s custom habit tracker.',
+        parameters: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'Habit name' },
+            completion_time: { type: 'string', description: 'Optional deadline in HH:MM (24-hour, user timezone)' },
+            description: { type: 'string', description: 'Optional description' },
+          },
+          required: ['name'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'list_habits',
+        description: 'List the current user\'s custom habits with streaks and today\'s completion status.',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'complete_habit',
+        description: 'Mark one of the current user\'s custom habits complete for today. Use the habit id or exact name from list_habits.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'integer', description: 'Habit ID' },
+            name: { type: 'string', description: 'Exact habit name if ID is unknown' },
+          },
+        },
+      },
+    },
+  ];
+}
+
+function parseOptionalDate(value: unknown, timezone: string): { ok: boolean; iso?: string | null } {
+  if (value === undefined || value === null || value === '') return { ok: true, iso: null };
+  if (typeof value !== 'string') return { ok: false };
+  if (value.trim().toLowerCase() === 'none') return { ok: true, iso: null };
+  const parsed = parseUserDateTime(value, timezone);
+  if (!parsed) return { ok: false };
+  return { ok: true, iso: parsed.toISOString() };
+}
+
+export async function executeAiTool(
+  name: string,
+  args: any,
+  context: AiToolContext
+): Promise<string> {
+  try {
+    const db = getDb();
+    const userId = context.userId;
+    const guildId = context.guildId;
+
+    if (name === 'add_fleeting_note') {
+      const content = typeof args?.content === 'string' ? args.content.trim() : '';
+      if (!content) return JSON.stringify({ error: 'content is required' });
+      const timezone = await getUserTimeZone(userId, guildId || undefined);
+      const reminder = parseOptionalDate(args?.reminder, timezone);
+      const update = parseOptionalDate(args?.update, timezone);
+      if (!reminder.ok) return JSON.stringify({ error: 'Invalid reminder date/time' });
+      if (!update.ok) return JSON.stringify({ error: 'Invalid update date/time' });
+      const priority = ['low', 'medium', 'high'].includes(args?.priority) ? args.priority : 'medium';
+      const nowIso = new Date().toISOString();
+      const result = await dbRun(
+        db,
+        `INSERT INTO fleeting_notes
+         (user_id, guild_id, content, priority, status, reminder_at, update_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+        [userId, guildId || null, content, priority, reminder.iso ?? null, update.iso ?? null, nowIso, nowIso]
+      );
+      return JSON.stringify({
+        ok: true,
+        id: result.lastID,
+        content,
+        priority,
+        reminder: reminder.iso ? formatNoteDateTime(reminder.iso, timezone) : null,
+        update: update.iso ? formatNoteDateTime(update.iso, timezone) : null,
+      });
+    }
+
+    if (name === 'list_fleeting_notes') {
+      const includeCleared = Boolean(args?.include_cleared);
+      const timezone = await getUserTimeZone(userId, guildId || undefined);
+      const rows = await dbAll<any>(
+        db,
+        `SELECT * FROM fleeting_notes
+         WHERE user_id = ? ${includeCleared ? '' : "AND status = 'active'"}
+         ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END,
+                  CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
+                  created_at DESC
+         LIMIT 20`,
+        [userId]
+      );
+      return JSON.stringify({
+        timezone,
+        notes: rows.map(row => ({
+          id: row.id,
+          content: row.content,
+          priority: row.priority,
+          status: row.status,
+          reminder: row.reminder_at ? formatNoteDateTime(row.reminder_at, timezone) : null,
+          update: row.update_at ? formatNoteDateTime(row.update_at, timezone) : null,
+        })),
+      });
+    }
+
+    if (name === 'get_focus_progress') {
+      const stats = await getUserStatsData(userId, guildId || undefined);
+      const today = stats.dailySeries[stats.dailySeries.length - 1];
+      return JSON.stringify({
+        timezone: stats.timezone,
+        today: today ? { date: today.dateKey, focusMinutes: today.minutes, sessions: today.sessions } : null,
+        last7Minutes: stats.last7Minutes,
+        previous7Minutes: stats.prev7Minutes,
+        totalSessions: stats.sessionCount,
+        completionRate: Math.round(stats.completionRate),
+        topTasks: stats.topTasks,
+      });
+    }
+
+    if (name === 'get_today_calendar_tasks') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      const timezone = await getUserTimeZone(userId, guildId);
+      const { start, end } = getDayBoundsInTimeZone(new Date(), timezone);
+      const guildConfig = loadConfig().guilds[guildId];
+      const calendars = Object.entries(guildConfig?.googleCalendar ?? {})
+        .filter(([, cal]: [string, any]) => cal.userId === userId)
+        .map(([, cal]: [string, any]) => cal);
+      const tasks: any[] = [];
+      for (const cal of calendars) {
+        const events = await getCalendarEvents(cal.calendarId, start, end);
+        for (const event of events) {
+          tasks.push({
+            id: event.id,
+            name: event.summary,
+            start: event.start.toISOString(),
+            end: event.end.toISOString(),
+          });
+        }
+      }
+      tasks.sort((a, b) => a.start.localeCompare(b.start));
+      return JSON.stringify({ timezone, tasks });
+    }
+
+    if (name === 'add_habit') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      if (!(await isHabitSystemEnabled(userId, guildId))) {
+        return JSON.stringify({ error: 'Custom habit tracker is disabled for this user' });
+      }
+      const habitName = typeof args?.name === 'string' ? args.name.trim() : '';
+      if (!habitName) return JSON.stringify({ error: 'name is required' });
+      let completionTimeMinutes: number | null = null;
+      if (typeof args?.completion_time === 'string' && args.completion_time.trim()) {
+        completionTimeMinutes = parseHHMMToMinutes(args.completion_time);
+        if (completionTimeMinutes === null) {
+          return JSON.stringify({ error: 'completion_time must be HH:MM in 24-hour format' });
+        }
+      }
+      const description = typeof args?.description === 'string' ? args.description.trim() : null;
+      const id = await addHabit({
+        userId,
+        guildId,
+        name: habitName,
+        description,
+        completionTimeMinutes,
+      });
+      return JSON.stringify({
+        ok: true,
+        id,
+        name: habitName,
+        completionTime: completionTimeMinutes !== null ? formatMinutesAsHHMM(completionTimeMinutes) : null,
+      });
+    }
+
+    if (name === 'list_habits') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      const timezone = await getUserTimeZone(userId, guildId);
+      const todayKey = getDayBoundsInTimeZone(new Date(), timezone).dateKey;
+      const habits = await getActiveHabits(userId, guildId);
+      const result = [];
+      for (const habit of habits) {
+        const completion = await getTodayCompletion(habit.id, todayKey);
+        result.push({
+          id: habit.id,
+          name: habit.name,
+          description: habit.description,
+          completionTime:
+            habit.completion_time_minutes !== null && habit.completion_time_minutes !== undefined
+              ? formatMinutesAsHHMM(Number(habit.completion_time_minutes))
+              : null,
+          streak: habit.current_streak,
+          consecutiveMisses: habit.consecutive_misses,
+          completedToday: Boolean(completion),
+          completedOnTime:
+            completion && completion.on_time !== null && completion.on_time !== undefined
+              ? Number(completion.on_time) === 1
+              : null,
+        });
+      }
+      return JSON.stringify({ timezone, enabled: await isHabitSystemEnabled(userId, guildId), habits: result });
+    }
+
+    if (name === 'complete_habit') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      let habit: any = null;
+      if (typeof args?.id === 'number' && Number.isFinite(args.id)) {
+        habit = await dbGet<any>(
+          db,
+          'SELECT * FROM habit_definitions WHERE id = ? AND user_id = ? AND guild_id = ? AND active = 1',
+          [Math.floor(args.id), userId, guildId]
+        );
+      } else if (typeof args?.name === 'string' && args.name.trim()) {
+        habit = await dbGet<any>(
+          db,
+          'SELECT * FROM habit_definitions WHERE user_id = ? AND guild_id = ? AND active = 1 AND lower(name) = lower(?) LIMIT 1',
+          [userId, guildId, args.name.trim()]
+        );
+      }
+      if (!habit) return JSON.stringify({ error: 'Habit not found' });
+      const result = await completeHabit({
+        userId,
+        guildId,
+        habitId: habit.id,
+        attachment: null,
+      });
+      return JSON.stringify(result);
+    }
+
+    return JSON.stringify({ error: `Unknown tool: ${name}` });
+  } catch (error: any) {
+    console.error(`AI tool ${name} failed:`, error);
+    return JSON.stringify({ error: error?.message || 'Tool failed' });
+  }
+}

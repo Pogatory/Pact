@@ -4,9 +4,7 @@ import {
   PermissionFlagsBits,
   ChannelType,
 } from 'discord.js';
-import fs from 'fs';
-import path from 'path';
-import { Config } from '../types';
+import { loadConfig, saveConfig } from '../utils/config';
 
 export const data = new SlashCommandBuilder()
   .setName('setup')
@@ -40,19 +38,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const voiceChannel = interaction.options.getChannel('voice_channel', true);
     const logChannel = interaction.options.getChannel('log_channel', true);
 
-    // Load or create config
-    const configPath = path.join(__dirname, '..', '..', 'config.json');
-    let config: Config;
-
-    try {
-      config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-    } catch (error) {
-      // Create new config if it doesn't exist
-      config = {
-        reminderDelayMinutes: 3,
-        guilds: {},
-      };
-    }
+    const config = loadConfig();
 
     // Update guild config
     if (!config.guilds[interaction.guildId]) {
@@ -61,8 +47,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     config.guilds[interaction.guildId].voiceChannelId = voiceChannel.id;
     config.guilds[interaction.guildId].logChannelId = logChannel.id;
 
-    // Save config
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    saveConfig(config);
 
     await interaction.reply({
       content: `✅ Successfully configured!\n\n🎤 **Focus Channel:** ${voiceChannel}\n📋 **Log Channel:** ${logChannel}\n\nI'll now monitor the voice channel and log all focus sessions!`,

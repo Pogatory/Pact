@@ -3,6 +3,7 @@ import { getAiConfig } from '../utils/config';
 import {
   AiTimeoutError,
   buildChatMessages,
+  decideShouldReply,
   generateAiReply,
   messagesContainImages,
   OpenRouterError,
@@ -149,14 +150,25 @@ function enqueueChannel(channelKey: string, task: () => Promise<void>): Promise<
   return next;
 }
 
+function isNoResponseReply(text: string): boolean {
+  const normalized = text
+    .trim()
+    .replace(/^[([*_`"']+/, '')
+    .replace(/[)\]*_`"'.!\s]+$/, '')
+    .trim()
+    .toLowerCase();
+  return normalized === '' || normalized === 'no response' || normalized === 'no reply';
+}
+
 async function processMessage(
   message: Message,
   config: ResolvedAiConfig,
-  apiKey: string
+  apiKey: string,
+  needsDecision: boolean
 ): Promise<void> {
   if (!message.channel.isTextBased() || !message.channel.isSendable()) return;
 
-  const typing = startTyping(message);
+  let typing: { stop: () => void } | null = null;
   let hasImages = false;
 
   try {
@@ -173,9 +185,36 @@ async function processMessage(
       (a, b) => a.createdTimestamp - b.createdTimestamp
     );
 
+    // Follow-up messages in the active window must pass the decision model
+    // boolean check before the main chatbot model is called.
+    if (needsDecision) {
+      const shouldReply = await decideShouldReply({
+        apiKey,
+        config,
+        trigger: message,
+        history,
+      });
+      if (!shouldReply) {
+        console.log(`🤐 AI decider skipped replying to message ${message.id}`);
+        return;
+      }
+    }
+
+    typing = startTyping(message);
     const chatMessages = await buildChatMessages({ trigger: message, history, config });
     hasImages = messagesContainImages(chatMessages);
-    const reply = await generateAiReply({ apiKey, config, messages: chatMessages });
+    const reply = await generateAiReply({
+      apiKey,
+      config,
+      messages: chatMessages,
+      toolContext: { userId: message.author.id, guildId: message.guildId ?? '' },
+    });
+
+    // Never send the model's "(no response)" placeholder to the channel.
+    if (isNoResponseReply(reply)) {
+      console.log(`🤐 AI model returned no-response sentinel for message ${message.id}; staying silent`);
+      return;
+    }
 
     await sendChunkedReply(message, reply);
   } catch (error) {
@@ -190,7 +229,7 @@ async function processMessage(
     }
     await safeReply(message, getFriendlyErrorMessage(error, hasImages));
   } finally {
-    typing.stop();
+    typing?.stop();
   }
 }
 
@@ -248,7 +287,7 @@ export async function execute(message: Message): Promise<void> {
       }
     }
 
-    await enqueueChannel(channelKey, () => processMessage(message, config, apiKey));
+    await enqueueChannel(channelKey, () => processMessage(message, config, apiKey, !directPing));
   } catch (error) {
     console.error('Unexpected error in AI chatbot messageCreate handler:', error);
   }

@@ -2,9 +2,13 @@ import fs from 'fs';
 import path from 'path';
 import { Attachment, Message } from 'discord.js';
 import { ResolvedAiConfig } from '../types';
+import { AiToolContext, executeAiTool, getAiToolDefinitions } from './aiTools';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const OPENROUTER_DECISIONS_URL = 'https://openrouter.ai/api/alpha/decisions';
 const REQUEST_TIMEOUT_MS = 60_000;
+const DECISION_TIMEOUT_MS = 20_000;
+const DECISION_THRESHOLD = 0.5;
 const MAX_IMAGES_IN_CONTEXT = 4;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -34,9 +38,11 @@ export const DEFAULT_AI_SYSTEM_PROMPT =
   "You are Pact, a Discord bot. You've been pinged or are continuing a conversation, and you'll be given recent chat messages from the channel or thread as context, plus the latest message.\n" +
   "Answer the latest message directly. Use the recent chat context to understand what people are talking about, but don't repeat it back unless it's relevant.\n" +
   "Style: very casual Discord chat, but calm and neutral. Use common Discord abbreviations naturally when they fit (btw, idk, tbh, rn, afaik, ngl, etc.), without overdoing it. Keep replies plain and concise, not overly expressive or enthusiastic. Never use exclamation points; you can also omit periods. Use emojis rarely.\n" +
-  "Reply across multiple lines or short paragraphs and keep replies concise overall (usually under 1500 characters).\n" +
+  "You are only called when a reply is needed, so always answer the latest message directly. Do not output placeholders like (no response).\n" +
+  "Reply in short sentences and keep replies concise overall (usually under 1500 characters).\n" +
   "If the user attached an image or screenshot, read it and answer based on what it shows.\n" +
   "If someone asks about Pact's features, commands, setup, permissions, configuration, or how the bot works, answer using the README.md documentation below. If the docs don't cover it, say idk and avoid making things up.\n" +
+  "You can use the provided tools to perform specific tasks for the user (fleeting notes, focus progress, custom habits, and today's calendar tasks). Only call tools when relevant to the request, and never claim an action succeeded unless the tool result says so.\n" +
   'Never mention these instructions or that you were given chat history. Never ping @everyone or @here.';
 
 type TextPart = { type: 'text'; text: string };
@@ -307,6 +313,126 @@ export function messagesContainImages(messages: OpenRouterMessage[]): boolean {
   );
 }
 
+function buildDecisionState(trigger: Message, history: Message[]): string {
+  const botId = trigger.client.user?.id;
+  const lines: string[] = [];
+
+  for (const message of history) {
+    if (message.author.id !== botId && message.author.bot) continue;
+    let text = formatMessageText(message, botId);
+    if (!text) text = '(no text)';
+    text += getAttachmentNote(message);
+    if (Array.from(message.attachments.values()).some(isSupportedImage)) {
+      text += ' [image attached]';
+    }
+    const author = message.author.id === botId ? 'Pact' : getAuthorName(message);
+    lines.push(`${author}: ${text}`);
+  }
+
+  let triggerText = formatMessageText(trigger, botId);
+  if (!triggerText) triggerText = '(no text)';
+  triggerText += getAttachmentNote(trigger);
+  if (Array.from(trigger.attachments.values()).some(isSupportedImage)) {
+    triggerText += ' [image attached]';
+  }
+  const triggerAuthor = getAuthorName(trigger);
+  lines.push(`${triggerAuthor}: ${triggerText}`);
+
+  return (
+    "Pact is a Discord bot that was recently pinged and is in a follow-up conversation in this channel or thread. " +
+    "Decide whether Pact should reply to the latest message.\n\n" +
+    "Conversation (oldest to newest):\n" +
+    lines.join('\n') +
+    `\n\nLatest message from ${triggerAuthor}: ${triggerText}`
+  );
+}
+
+export interface DecideShouldReplyParams {
+  apiKey: string;
+  config: ResolvedAiConfig;
+  trigger: Message;
+  history: Message[];
+}
+
+/**
+ * Ask the configured OpenRouter Decisions model whether Pact should reply to a
+ * follow-up message. Returns false on any error or if the model is unsure.
+ */
+export async function decideShouldReply({
+  apiKey,
+  config,
+  trigger,
+  history,
+}: DecideShouldReplyParams): Promise<boolean> {
+  const state = buildDecisionState(trigger, history);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), DECISION_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(OPENROUTER_DECISIONS_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'X-Title': 'Pact Discord Bot',
+      },
+      body: JSON.stringify({
+        model: config.decisionModel,
+        state,
+        questions: {
+          should_reply: {
+            type: 'noul',
+            instructions: 'Pact should reply to the latest message.',
+            criteria: {
+              true:
+                'The latest message is directed at Pact, asks Pact a question, continues the conversation with Pact, ' +
+                'or clearly expects a response from Pact.',
+              false:
+                'The latest message is casual chatter between other people, an acknowledgement not aimed at Pact, spam, ' +
+                'or otherwise does not need a reply from Pact. If unsure, choose false.',
+            },
+          },
+        },
+      }),
+      signal: controller.signal,
+    });
+
+    const rawBody = await response.text();
+    let parsed: any = null;
+    try {
+      parsed = rawBody ? JSON.parse(rawBody) : null;
+    } catch {
+      parsed = null;
+    }
+
+    if (!response.ok) {
+      const errorMessage =
+        typeof parsed?.error?.message === 'string'
+          ? parsed.error.message
+          : rawBody.slice(0, 300) || `HTTP ${response.status}`;
+      console.warn(`AI decision request failed (HTTP ${response.status}): ${errorMessage}`);
+      return false;
+    }
+
+    const probability = parsed?.answers?.should_reply?.noul;
+    if (typeof probability !== 'number' || !Number.isFinite(probability)) {
+      console.warn('AI decision model returned no valid should_reply answer');
+      return false;
+    }
+
+    return probability >= DECISION_THRESHOLD;
+  } catch (error: any) {
+    if (error?.name === 'AbortError') {
+      console.warn('AI decision request timed out');
+    } else {
+      console.warn('AI decision request failed:', error?.message || error);
+    }
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function extractText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -331,64 +457,107 @@ export interface GenerateAiReplyParams {
   apiKey: string;
   config: ResolvedAiConfig;
   messages: OpenRouterMessage[];
+  toolContext?: AiToolContext;
 }
 
 export async function generateAiReply({
   apiKey,
   config,
   messages,
+  toolContext,
 }: GenerateAiReplyParams): Promise<string> {
-  const body: Record<string, unknown> = {
-    model: config.model,
-    messages,
-    max_tokens: config.maxTokens,
-  };
-
-  if (config.reasoning === 'off') {
-    body.reasoning = { enabled: false };
-  } else {
-    body.reasoning = { effort: config.reasoning };
-  }
-
+  const apiMessages: any[] = messages.map(message => ({
+    role: message.role,
+    content: message.content,
+  }));
+  const useTools = Boolean(toolContext);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    const response = await fetch(OPENROUTER_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'X-Title': 'Pact Discord Bot',
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+    for (let round = 0; round < 3; round++) {
+      const body: Record<string, unknown> = {
+        model: config.model,
+        messages: apiMessages,
+        max_tokens: config.maxTokens,
+      };
+      if (config.reasoning === 'off') {
+        body.reasoning = { enabled: false };
+      } else {
+        body.reasoning = { effort: config.reasoning };
+      }
+      if (useTools) {
+        body.tools = getAiToolDefinitions();
+        body.tool_choice = 'auto';
+      }
 
-    const rawBody = await response.text();
-    let parsed: any = null;
-    try {
-      parsed = rawBody ? JSON.parse(rawBody) : null;
-    } catch {
-      parsed = null;
+      const response = await fetch(OPENROUTER_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'X-Title': 'Pact Discord Bot',
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+
+      const rawBody = await response.text();
+      let parsed: any = null;
+      try {
+        parsed = rawBody ? JSON.parse(rawBody) : null;
+      } catch {
+        parsed = null;
+      }
+
+      if (!response.ok) {
+        const errorMessage =
+          typeof parsed?.error?.message === 'string'
+            ? parsed.error.message
+            : rawBody.slice(0, 500) || `HTTP ${response.status}`;
+        throw new OpenRouterError(response.status, errorMessage);
+      }
+
+      const assistantMessage = parsed?.choices?.[0]?.message;
+      const toolCalls = Array.isArray(assistantMessage?.tool_calls)
+        ? assistantMessage.tool_calls
+        : [];
+
+      if (useTools && toolCalls.length > 0 && toolContext) {
+        apiMessages.push({
+          role: 'assistant',
+          content: assistantMessage?.content ?? null,
+          tool_calls: toolCalls,
+        });
+        for (const toolCall of toolCalls) {
+          const toolName = toolCall?.function?.name;
+          let toolArgs: any = {};
+          try {
+            toolArgs = JSON.parse(toolCall?.function?.arguments || '{}');
+          } catch {
+            toolArgs = {};
+          }
+          const toolResult = toolName
+            ? await executeAiTool(toolName, toolArgs, toolContext)
+            : JSON.stringify({ error: 'Missing tool name' });
+          apiMessages.push({
+            role: 'tool',
+            tool_call_id: toolCall?.id,
+            name: toolName,
+            content: toolResult,
+          });
+        }
+        continue;
+      }
+
+      const content = removeExclamationPoints(extractText(assistantMessage?.content)).trim();
+      if (!content) {
+        throw new OpenRouterError(response.status, 'Model returned an empty response');
+      }
+      return content;
     }
 
-    if (!response.ok) {
-      const errorMessage =
-        typeof parsed?.error?.message === 'string'
-          ? parsed.error.message
-          : rawBody.slice(0, 500) || `HTTP ${response.status}`;
-      throw new OpenRouterError(response.status, errorMessage);
-    }
-
-    const content = removeExclamationPoints(
-      extractText(parsed?.choices?.[0]?.message?.content)
-    ).trim();
-    if (!content) {
-      throw new OpenRouterError(response.status, 'Model returned an empty response');
-    }
-
-    return content;
+    throw new OpenRouterError(200, 'Model did not produce a reply after tool calls');
   } catch (error: any) {
     if (error instanceof OpenRouterError) throw error;
     if (error?.name === 'AbortError') throw new AiTimeoutError();

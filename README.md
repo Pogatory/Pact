@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 2.0.1
+**Version:** 3.0.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar integration, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, and an AI chatbot using the Flowmodoro framework.
 
@@ -11,53 +11,62 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 📋 **Session Logging**: Dedicated log channel with real-time session tracking, buttons, and summaries
 - ✅ **Session Outcomes**: Mark sessions as finished (with optional proof image), stopped, or on break via slash commands or buttons
 - ⏰ **Smart Timeout System**: Pings users who leave without marking a session; auto-marks as timeout after 5 more minutes
-- 🔗 **Calendar Task Linking**: Auto-links a session to the current/upcoming calendar task, or link manually with `/task`
+- 🔗 **Calendar Task Linking**: Auto-links a session to the current/upcoming calendar task, or link manually with `/session task`
 - 📅 **Google Calendar Integration**: Reads scheduled tasks, schedules reminders, and detects same-day task changes
 - 💡 **Voice Reminders**: Pings users 3–4 minutes after a scheduled task start (configurable) if they are not in the focus voice channel
 - ⚖️ **Calendar Change Justifications**: Detects deleted/renamed/rescheduled tasks and asks users to explain changes with `/justify`
 - 📊 **Daily Focus Summaries**: Per-user daily summary in a personal channel or private DMs with completed, unfinished, and missed tasks plus calendar changes
 - 🗒️ **Fleeting Notes**: Personal notes with optional reminder and update check-in dates; reminders ping you in DMs and update check-ins include clear/delay buttons
+- 🎯 **Custom Habit Tracker**: Toggleable per-user habit list with deadlines, streak tracking, proof-image analysis, and decision-model on-time verification (5-minute grace)
+- 📈 **Productivity Reviews**: Weekly decision-model evaluation of collected stats; declines send focus reminders and lockdown suggestions to you and accountability partners, improvements send congratulations with a graph
+- ⚙️ **Config Command**: `/config` lets admins view and edit `config.json` AI, reminder, and session-policy settings in Discord
 - 🤝 **Accountability Partners**: Mutual partner links approved in DMs, with configurable completion-rate, not-started, and habit-missed alerts
 - 🔒 **Lockdown Mode**: Emergency productivity mode with stricter accountability thresholds for a set duration
 - 🧑‍💼 **Server Info**: `/server-info` reports server details and the bot's permissions
 - ☕ **Flowmodoro Break System**: Short (20%) or long (60%) breaks based on focus time, plus custom durations and break-end pings
 - 📈 **Progress & Statistics**: Today's task progress, paginated personal stats (streaks, averages, records, activity) and global daily stats
-- 🌐 **Per-User Timezones**: IANA timezone support for summaries, daily stats, habit cutoffs, calendar days, and `/modify-session`
+- 🌐 **Per-User Timezones**: IANA timezone support for summaries, daily stats, habit cutoffs, calendar days, and `/session modify`
 - 🗂️ **Habit Tracker & Tokens**: Daily habit image submissions with early/late windows, a token gacha, token balance, and reward spending
 - 🗄️ **Database Logging**: SQLite database for sessions, breaks, reminders, calendar changes, habit submissions, tokens, and settings
-- 🤖 **AI Chatbot**: Ping the bot in any channel or thread and it replies using recent chat context and image attachments via OpenRouter
+- 🤖 **AI Chatbot**: Ping the bot in any channel or thread and it replies using recent chat context and image attachments via OpenRouter; follow-ups pass a decisions-model relevance check, and the bot can use tools for notes, progress, habits, and calendar tasks
 - 🔐 **Admin Tools**: Server setup, calendar management, feature flags, graceful shutdown, and centralized error logging
 
 ## Commands
 
-### Setup & Administration
-
-- `/setup voice_channel:#channel log_channel:#channel` - Configure the bot for this server (Admin only)
-  - Sets the voice channel to monitor and the text channel for session logs
-- `/feature-flags feature:<voice reminder|task change justifications> enabled:<true|false>` - Toggle server features (Admin only)
-- `/calendar add|remove|list|auth` - Manage Google Calendar integration (Admin only)
-  - `/calendar add calendar_id:<id> user:@User [label:<label>]` - Link a calendar to a Discord user
-  - `/calendar remove user:@User label:<label>` - Unlink a calendar
-  - `/calendar list` - View configured calendars
-  - `/calendar auth` - Get the Google authorization URL
-- `/shutdown` - Gracefully shut down the bot (Admin only)
+Commands are grouped into 15 focused slash commands:
 
 ### Focus Sessions
 
-- `/break` - Take a Flowmodoro break (short 20%, long 60%, or custom duration)
-- `/finish [image]` - Mark your current session as completed, optionally attaching a proof screenshot
-- `/stop [reason]` - Mark your current session as stopped (unfinished)
-- `/upload image:<file>` - Add/replace a screenshot for your most recent completed session
-- `/task` - Link your current session to a calendar task from today
-- `/modify-session time:<HH:MM>` - Adjust the end time of your most recent completed session (within 24 hours, in your timezone)
+- `/session finish [image]` - Mark your current session as completed, optionally attaching a proof screenshot
+- `/session stop [reason]` - Mark your current session as stopped (unfinished); the reason is saved on the session
+- `/session break` - Take a Flowmodoro break (short 20%, long 60%, or custom duration)
+- `/session task` - Link your current session to a calendar task from today
+- `/session upload image:<file>` - Add/replace a screenshot for your most recent completed session
+- `/session modify time:<HH:MM>` - Adjust the end time of your most recent completed session (within 24 hours, in your timezone; break time is excluded)
 - `/progress [user]` - View today's task progress, completed/unfinished/missed tasks, and late status
 - `/stats [user] [days]` - View focus statistics, session history, and global daily stats (paginated with Previous/Next buttons)
 
-### Summaries & Personal Settings
+### Habits & Tokens
 
-- `/timezone set|get|reset` - Manage your personal timezone (IANA name, e.g. `America/New_York`; defaults to UTC)
-- `/personal-channel channel:#channel` - Set the text channel for personal reminders, summaries, and notifications
-- `/summary-config time:<HH:MM> [timezone:<IANA>] [dm:<true|false>]` - Configure your daily summary time and delivery (personal channel or private DMs)
+- `/habits submit image:<file>` - Submit your daily habit tracker picture for token rewards (proof image analyzed by the decision model when available)
+  - Submitting before your early time (plus a 5-minute grace period) triggers a gacha roll
+  - Submitting after your late time (plus a 5-minute grace period) marks the submission late
+  - One submission per day per server, using your timezone
+- `/habits config [early_time:<HH:MM>] [late_time:<HH:MM>]` - Show or configure habit submission windows (uses your timezone)
+- `/habits toggle|add|list|complete|remove` - Toggleable custom habit tracker
+  - `/habits toggle enabled:<true|false>` - Enable or disable your custom habit tracker
+  - `/habits add name:<text> [completion_time:<HH:MM>] [description:<text>]` - Add a habit with an optional deadline (5-minute grace)
+  - `/habits list` - View habits, streaks, consecutive misses, and today's status
+  - `/habits complete id:<n> [proof:<image>]` - Complete a habit today; optional proof is analyzed by the decision model and deadline completion is checked by the decision model
+  - `/habits remove id:<n>` - Remove a habit
+- `/tokens view` - View your token balance, submission history, and gacha rates
+- `/tokens spend amount:<n> [reason:<text>]` - Spend tokens on rewards
+- `/tokens simulate [rolls]` - Test gacha roll distribution without animation
+
+**Gacha rates:** 65% → 0 tokens, 25% → 1 token, 9.4% → 2 tokens, 0.6% → 10 tokens.
+
+### Notes, Accountability & Lockdown
+
 - `/notes add|list|edit|complete|delete|clear-completed` - Manage fleeting notes
   - `/notes add content:<text> [reminder:<time>] [update:<time>] [priority:<low|medium|high>]` - Add a note with optional reminder and update check-in dates (e.g. `in 2h`, `tomorrow 09:00`, `2026-01-02 18:30`)
   - `/notes list [include_cleared:<true|false>]` - Post a visible compiled list of your notes
@@ -69,26 +78,33 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
   - `/accountability config [enabled] [completion_threshold] [start_grace_minutes] [daily_check_time] [notify_not_started] [notify_completion_rate] [notify_habit_missed]` - Configure/toggle accountability conditions
   - `/accountability status` - Show your settings, partners, and lockdown status
 - `/lockdown start duration:<e.g. 2h>|stop|status` - Toggle stricter emergency accountability for a set time
+- `/justify reason:<text>` - Explain recent calendar task changes
+
+### Personal Settings
+
+- `/settings timezone [timezone:<IANA>] [reset:<true|false>]` - Show or set your timezone (IANA name, e.g. `America/New_York`; defaults to UTC)
+- `/settings channel channel:#channel` - Set the text channel for personal reminders, summaries, and notifications
+- `/settings summary [time:<HH:MM>] [timezone:<IANA>] [dm:<true|false>]` - Show or configure your daily summary time and delivery (personal channel or private DMs)
+
+### Setup & Administration (Admin only)
+
+- `/setup voice_channel:#channel log_channel:#channel` - Configure the voice and log channels for this server
+- `/calendar add|remove|list|auth` - Manage Google Calendar integration
+  - `/calendar add calendar_id:<id> user:@User [label:<label>]` - Link a calendar to a Discord user
+  - `/calendar remove user:@User label:<label>` - Unlink a calendar (must match the linked user)
+  - `/calendar list` - View configured calendars
+  - `/calendar auth` - Get the Google authorization URL
+- `/config show|ai|reminder|session-policy|admin` - View/edit bot configuration
+  - `/config show` - Show current AI, reminder, session policy, and server feature config
+  - `/config ai [enabled] [model] [decision_model] [history_limit] [follow_up_messages] [reasoning] [max_tokens]` - Edit AI settings
+  - `/config reminder delay_minutes:<n>` - Set task-start voice reminder delay
+  - `/config session-policy [min_minutes] [max_minutes]` - Set valid focus session window
+  - `/config admin user:@User` - Set the admin user who receives error-log DMs
+  - `/config feature feature:<voice reminder|task change justifications> enabled:<true|false>` - Toggle server features
+  - `/config debug-summary [user]` - Manually generate a daily summary (debug mode)
+  - `/config shutdown` - Gracefully shut down the bot
 - `/server-info` - Show server information and the bot's permissions in the current channel
 - `/help` - Show a categorized list of commands and features
-- `/justify reason:<text>` - Explain recent calendar task changes
-- `/habit-config [early_time:<HH:MM>] [late_time:<HH:MM>]` - Configure habit submission windows (uses your timezone)
-
-### Habit Tracker & Tokens
-
-- `/submit image:<file>` - Submit your daily habit tracker picture for a token reward
-  - Submitting before your early time (plus a 5-minute grace period) triggers a gacha roll
-  - Submitting after your late time (plus a 5-minute grace period) marks the submission late
-  - One submission per day per server, using your timezone
-- `/tokens` - View your token balance, submission history, and gacha rates
-- `/spend-tokens amount:<n> [reason:<text>]` - Spend tokens on rewards
-
-**Gacha rates:** 65% → 0 tokens, 25% → 1 token, 9.4% → 2 tokens, 0.6% → 10 tokens.
-
-### Debug Commands
-
-- `/debug-summary [user]` - Manually generate a daily summary (debug mode)
-- `/debug-gacha [rolls]` - Test gacha roll distribution without animation
 
 ## Installation
 
@@ -163,7 +179,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
    - **Voice channel** to monitor for focus sessions
    - **Log channel** where session tracking and summaries are posted
 
-   The bot supports multiple servers, each with its own configuration. Users may also want to set `/timezone` and `/personal-channel` so reminders, summaries, and justifications go to the right place.
+   The bot supports multiple servers, each with its own configuration. Users may also want to set `/settings timezone` and `/settings channel` so reminders, summaries, and justifications go to the right place.
 
 ## How It Works
 
@@ -186,10 +202,10 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
    - If no response → marked as timeout ⚠️
 
 4. **Session Completion**
-   - Use `/finish` (optionally with a screenshot) for completed tasks
-   - Use `/stop` for unfinished tasks
-   - Use `/break` to take a Flowmodoro break
-   - Use `/upload` later to attach or replace proof for the latest completed session
+   - Use `/session finish` (optionally with a screenshot) for completed tasks
+   - Use `/session stop` for unfinished tasks
+   - Use `/session break` to take a Flowmodoro break
+   - Use `/session upload` later to attach or replace proof for the latest completed session
    - Bot posts a session summary with stats and updates task progress
 
 ### Session Status Types
@@ -205,7 +221,7 @@ Sessions are marked as late if the first join for a task occurs more than 5 minu
 
 ### Daily Summaries & Notifications
 
-Once configured with `/summary-config` (plus `/personal-channel` unless you enable the `dm:true` option), the bot sends a daily summary at your chosen time (in your timezone) either to your personal channel or as a private DM. It contains:
+Once configured with `/settings summary` (plus `/settings channel` unless you enable the `dm:true` option), the bot sends a daily summary at your chosen time (in your timezone) either to your personal channel or as a private DM. It contains:
 
 - Total focus time, break time, and session count
 - Completed, unfinished, and completely missed calendar tasks (including late markers)
@@ -241,6 +257,7 @@ The bot automatically creates and manages this file when you use `/setup` and `/
   "ai": {
     "enabled": true,
     "model": "nvidia/nemotron-3.5-super-vl:free",
+    "decisionModel": "perplexity/pplx-decider-v1.3:free",
     "historyLimit": 10,
     "followUpMessages": 10,
     "reasoning": "medium"
@@ -269,7 +286,7 @@ The bot automatically creates and manages this file when you use `/setup` and `/
 - `guilds.<id>` — Per-server configuration:
   - `voiceChannelId` / `logChannelId` — Set via `/setup`
   - `googleCalendar` — Labeled calendar mappings set via `/calendar add`
-  - `calendarJustificationsEnabled` / `voiceReminderEnabled` — Set via `/feature-flags`
+  - `calendarJustificationsEnabled` / `voiceReminderEnabled` — Set via `/config feature`
 
 Each guild (server) can have its own voice channel, log channel, feature flags, and calendar configurations.
 
@@ -283,8 +300,11 @@ The bot responds to messages that mention it (ping it) in any channel or thread 
 4. Replies in a casual Discord chat style with common abbreviations (btw, idk, tbh, etc.), while staying calm, neutral, concise, and free of emojis and exclamation points
 5. Uses this README as documentation context so it can answer questions about Pact's commands, setup, permissions, and features
 6. Stays in the conversation for the next `followUpMessages` messages (default 10) so users do not need to ping it for every follow-up
+7. Runs a boolean relevance check through the configured OpenRouter Decisions model before replying to follow-up messages
 
-After a ping, the bot continues to respond to the next `followUpMessages` human messages in the same channel or thread without needing another ping. Each direct ping resets the counter. The follow-up window expires after 10 minutes of inactivity, or immediately if `followUpMessages` is `0`. It ignores its own messages and other bots.
+Direct pings always get a response. For follow-up messages in the active window, the bot first asks the decision model (`decisionModel`, via OpenRouter's `/api/alpha/decisions` endpoint using a `noul` question) whether Pact should reply. If the decision probability is below 0.5, or if the decision model call fails/rate-limits, the bot stays silent and does not call the main chatbot model. If the main model still returns a placeholder like `(no response)`, that output is also suppressed so nothing is posted.
+
+After a ping, the bot considers the next `followUpMessages` human messages in the same channel or thread without needing another ping. Each direct ping resets the counter. The follow-up window expires after 10 minutes of inactivity, or immediately if `followUpMessages` is `0`. It ignores its own messages and other bots.
 
 AI replies may span multiple lines or short paragraphs when useful. Exclamation points are also stripped from model output in code as a fallback.
 
@@ -301,6 +321,7 @@ AI replies may span multiple lines or short paragraphs when useful. Exclamation 
      "ai": {
        "enabled": true,
        "model": "nvidia/nemotron-3.5-super-vl:free",
+       "decisionModel": "perplexity/pplx-decider-v1.3:free",
        "historyLimit": 10,
        "followUpMessages": 10,
        "reasoning": "medium",
@@ -310,7 +331,8 @@ AI replies may span multiple lines or short paragraphs when useful. Exclamation 
    ```
 
    - `enabled` — Turn the AI chatbot on/off (default `true`)
-   - `model` — OpenRouter model ID (default `nvidia/nemotron-3.5-super-vl:free`, which supports text and images)
+   - `model` — OpenRouter chat model ID (default `nvidia/nemotron-3.5-super-vl:free`, which supports text and images)
+   - `decisionModel` — OpenRouter Decisions model ID used to decide whether a follow-up message is pertinent (default `perplexity/pplx-decider-v1.3:free`)
    - `historyLimit` — Number of recent messages read before the trigger message (default `10`, max `100`)
    - `followUpMessages` — Number of messages after a ping that the bot will answer without another ping (default `10`, max `100`; set `0` to require a ping every time)
    - `reasoning` — Reasoning effort: `off`, `low`, `medium`, or `high` (default `medium`)
@@ -324,6 +346,8 @@ AI replies may span multiple lines or short paragraphs when useful. Exclamation 
 **Notes:**
 
 - The bot reads `README.md` from the project root (cached by file modification time) and includes it in the AI system prompt so it can answer questions about its own features and setup.
+- **AI task tools:** the chatbot can call tools for `add_fleeting_note`, `list_fleeting_notes`, `get_focus_progress`, `get_today_calendar_tasks`, `add_habit`, `list_habits`, and `complete_habit`. Tools always operate on the requesting user's data and are limited to safe, user-scoped actions.
+- Admins can edit `config.json` through `/config show` and `/config ai` without manually editing the file.
 - Chat history is read on demand from Discord — it is not stored in the database or sent anywhere except the OpenRouter request.
 - Only messages in the current channel/thread are read; the bot also filters out other bots' messages.
 - Replies are capped at Discord's 2000-character limit by splitting long answers across multiple messages, and mentions in AI output are disabled to prevent accidental `@everyone` pings.
@@ -337,6 +361,31 @@ Fleeting notes are personal notes stored in SQLite and managed with `/notes`.
 - **Update notifications** are sent as a private DM with a note embed and buttons to **Clear** the note or delay the update check-in by **1 hour, 1 day, 3 days, or 1 week**.
 - `/notes list` posts a visible compiled list of your active notes in the channel, sorted by priority, with each note's reminder and update dates.
 - Notes are personal; note IDs are shown in `/notes list` and can be passed to `/notes edit`, `/notes complete`, or `/notes delete`.
+
+### Custom Habit Tracker
+
+The custom habit tracker is a separate, toggleable system from the daily `/habits submit` proof tracker.
+
+- `/habits toggle enabled:true|false` turns the system on or off per user/server. Disabling pauses missed-day penalties; enabling resets the penalty window to the current day.
+- `/habits add name:<habit> [completion_time:<HH:MM>] [description:<text>]` creates a habit. Times use your timezone and include a 5-minute grace window.
+- `/habits complete id:<n> [proof:<image>]` marks a habit done today:
+  - If a proof image is attached, the decision model checks whether it is valid evidence for the habit. If the model confirms it is invalid, completion is rejected; if the model is unavailable, completion is allowed with verification marked unknown.
+  - If the habit has a completion time, the decision model checks whether it was completed within the deadline + 5 minutes of grace. If the decision model is unavailable, a deterministic local-time check is used.
+  - Missing a habit for a day subtracts 1 from its streak on the first failure; a second consecutive failure resets the streak to 0. Completions reset consecutive misses and increase the streak by 1.
+  - Late completions count as a failure for that day's streak check.
+- The habit scheduler processes completed days at day rollover in each user's timezone.
+
+The existing `/habits submit` daily habit tracker also sends the submitted proof image to the decision model for verification when available, while keeping the token/gacha flow intact.
+
+### Productivity Reviews
+
+Every 7 days at your daily summary time (or 20:00 local time if you have no summary time set), the bot checks your collected focus statistics and sends the summary to the OpenRouter decision model:
+
+- **Improved**: if the decision model finds a notable improvement in the last 7 days compared with the previous 7 days, you receive a private DM congratulating you with a 14-day improvement graph.
+- **Declined**: if productivity has notably declined, the bot sends a private focus reminder and a lockdown suggestion (`/lockdown start duration:2h`) to you and all accepted accountability partners.
+- **Stable**: no notification is sent.
+
+The last review date is stored per user in `user_settings.last_productivity_review_date`.
 
 ### Accountability & Lockdown
 
@@ -408,7 +457,10 @@ The bot uses SQLite (`database.sqlite` by default) with the following tables:
 - **accountability_settings** — Per-user accountability thresholds, toggles, and lockdown window
 - **accountability_links** — Pending/accepted mutual accountability partner links
 - **accountability_alerts** — Deduplication log for accountability notifications
-- **user_settings** — Now also stores `dm_summary_enabled` for private-DM daily summaries
+- **user_settings** — Also stores `dm_summary_enabled`, `last_productivity_review_date`, timezone, summaries, and personal channel settings
+- **habit_system_settings** — Toggle state for the separate custom habit tracker
+- **habit_definitions** — Custom habits, optional deadlines, streak state, and miss counters
+- **habit_completions** — Daily completions, on-time decisions, proof verification, and proof image URLs
 
 ## Project Structure
 
@@ -418,7 +470,9 @@ src/
 │   ├── accountability.ts  # Accountability partners, settings, status
 │   ├── break.ts           # Flowmodoro break selection
 │   ├── calendar.ts        # Calendar management (add/remove/list/auth)
+│   ├── config.ts          # Admin config.json viewer/editor
 │   ├── feature-flags.ts   # Server feature toggles
+│   ├── habits.ts          # Custom habit tracker commands
 │   ├── lockdown.ts        # Emergency stricter accountability mode
 │   ├── notes.ts           # Fleeting notes commands
 │   ├── finish.ts          # Complete active session
@@ -452,11 +506,16 @@ src/
 │   └── helpers.ts
 ├── services/              # Business logic
 │   ├── accountabilityService.ts # Accountability checks, notifications, partner DM buttons
-│   ├── aiService.ts       # OpenRouter chat completions + prompt building
+│   ├── aiService.ts       # OpenRouter chat completions + prompt building + AI tools loop
+│   ├── aiTools.ts         # Safe user-scoped AI tool definitions/executor
 │   ├── breakService.ts
+│   ├── customHabitService.ts # Custom habit streaks, deadlines, scheduler
+│   ├── decisionService.ts # Reusable OpenRouter Decisions API wrapper
+│   ├── habitDecisionService.ts # Decision-model proof/on-time habit checks
 │   ├── calendarService.ts # Calendar polling, reminders, change detection
 │   ├── googleAuth.ts
 │   ├── noteService.ts     # Fleeting note scheduler + DM update buttons
+│   ├── productivityReviewService.ts # Weekly productivity review + graph/notifications
 │   ├── sessionService.ts  # Session lifecycle, embeds, timeouts
 │   ├── statsService.ts    # Statistics aggregation
 │   └── summaryService.ts  # Daily summary scheduler and builder

@@ -338,17 +338,25 @@ async function checkAccountability(client: Client): Promise<void> {
           const currentMinutes = getMinutesOfDayInTimeZone(now, timezone);
 
           if (currentMinutes >= checkMinutes && eventStatus.length > 0) {
-            const completedCount = eventStatus.filter(item => item.completed).length;
-            const totalCount = eventStatus.length;
-            const rate = Math.round((completedCount / totalCount) * 100);
-            if (rate < threshold) {
-              const alertKey = `completion:${dateKey}`;
-              if (await claimAlert(db, userId, alertKey, 'completion_rate')) {
-                const content =
-                  `⚠️ ${lockdownTag}Accountability check for <@${userId}>: ` +
-                  `completed ${completedCount}/${totalCount} tasks today (${rate}%), ` +
-                  `below the ${threshold}% target.`;
-                await notifyUserAndPartners(client, db, userId, content);
+            // Only count tasks that have already started; future tasks later
+            // today should not be treated as missed at the daily check time.
+            const pastTasks = eventStatus.filter(item => {
+              const start = new Date(item.event.start);
+              return !isNaN(start.getTime()) && start.getTime() <= now.getTime();
+            });
+            const completedCount = pastTasks.filter(item => item.completed).length;
+            const totalCount = pastTasks.length;
+            if (totalCount > 0) {
+              const rate = Math.round((completedCount / totalCount) * 100);
+              if (rate < threshold) {
+                const alertKey = `completion:${dateKey}`;
+                if (await claimAlert(db, userId, alertKey, 'completion_rate')) {
+                  const content =
+                    `⚠️ ${lockdownTag}Accountability check for <@${userId}>: ` +
+                    `completed ${completedCount}/${totalCount} tasks today (${rate}%), ` +
+                    `below the ${threshold}% target.`;
+                  await notifyUserAndPartners(client, db, userId, content);
+                }
               }
             }
           }

@@ -73,8 +73,8 @@ async function checkAndSendSummaries(client: Client): Promise<void> {
           lastSentSummaryDate.set(dedupeKey, dateKey);
           await dbRun(
             db,
-            'UPDATE user_settings SET last_summary_date = ? WHERE user_id = ? AND guild_id = ?',
-            [dateKey, user.user_id, user.guild_id]
+            'UPDATE user_settings SET last_summary_date = ?, updated_at = datetime(\'now\') WHERE user_id = ?',
+            [dateKey, user.user_id]
           ).catch(err => console.error(`Failed to record summary sent date for ${user.user_id}:`, err));
         }
       } catch (error) {
@@ -259,11 +259,11 @@ export async function buildDailySummaryEmbed(
     db,
     `SELECT change_group_id, event_title, change_type, old_value, new_value, detected_at, justification
      FROM calendar_changes
-     WHERE user_id = ?
+     WHERE user_id = ? AND guild_id = ?
        AND datetime(detected_at) >= datetime(?)
        AND datetime(detected_at) < datetime(?)
      ORDER BY detected_at ASC`,
-    [userId, startOfDay.toISOString(), endOfDay.toISOString()]
+    [userId, guildId, startOfDay.toISOString(), endOfDay.toISOString()]
   );
 
   if (calendarChanges.length > 0) {
@@ -370,8 +370,9 @@ export async function sendDailySummary(
 ): Promise<boolean> {
   try {
     const message = await buildDailySummaryMessage(userSettings, options);
+    const summaryChannelId = userSettings.personal_channel_id || userSettings.daily_summary_channel_id;
 
-    if (userSettings.dm_summary_enabled) {
+    if (Boolean(Number(userSettings.dm_summary_enabled) || userSettings.dm_summary_enabled === true)) {
       try {
         const user = await client.users.fetch(userSettings.user_id);
         await user.send({ embeds: message.embeds, files: message.files });
@@ -379,18 +380,18 @@ export async function sendDailySummary(
         return true;
       } catch (dmError) {
         console.error(`Failed to DM daily summary to ${userSettings.user_id}:`, dmError);
-        if (!userSettings.daily_summary_channel_id) return false;
+        if (!summaryChannelId) return false;
       }
     }
 
-    if (!userSettings.daily_summary_channel_id) return false;
+    if (!summaryChannelId) return false;
     const guild = client.guilds.cache.get(userSettings.guild_id);
     if (!guild) return false;
 
-    let channel = guild.channels.cache.get(userSettings.daily_summary_channel_id);
+    let channel = guild.channels.cache.get(summaryChannelId);
     if (!channel) {
       try {
-        const fetched = await guild.channels.fetch(userSettings.daily_summary_channel_id);
+        const fetched = await guild.channels.fetch(summaryChannelId);
         channel = fetched ?? undefined;
       } catch {
         channel = undefined;

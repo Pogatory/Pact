@@ -244,8 +244,8 @@ async function sendJustificationRequest(
 
     const userSettings = await dbGet<any>(
       db,
-      'SELECT personal_channel_id FROM user_settings WHERE user_id = ? AND guild_id = ?',
-      [userId, guildId]
+      'SELECT personal_channel_id FROM user_settings WHERE user_id = ?',
+      [userId]
     );
 
     if (!userSettings?.personal_channel_id) {
@@ -329,8 +329,8 @@ async function sendReminder(
     const db = getDb();
     const userSettings = await dbGet<any>(
       db,
-      'SELECT personal_channel_id FROM user_settings WHERE user_id = ? AND guild_id = ?',
-      [userId, guildId]
+      'SELECT personal_channel_id FROM user_settings WHERE user_id = ?',
+      [userId]
     );
 
     let channel: TextChannel | undefined;
@@ -448,7 +448,9 @@ async function checkCalendars(client: Client): Promise<void> {
       try {
         const timezone = await getUserTimeZone(calendarConfig.userId, guildId);
         const events = await fetchCalendarEvents(calendarConfig.calendarId, calendarConfig.userId, guildId, timezone);
-        const cacheKey = `${guildId}-${calendarConfig.userId}`;
+        // Cache per calendar so users with multiple calendars don't get false
+        // "deleted" or "changed" events from comparing different calendars.
+        const cacheKey = `${guildId}-${calendarConfig.userId}-${calendarConfig.calendarId}`;
         const today = getDateKeyInTimeZone(new Date(), timezone); // user's local YYYY-MM-DD
         
         // Get cached data

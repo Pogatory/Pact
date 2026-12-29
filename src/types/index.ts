@@ -12,6 +12,7 @@ export interface VoiceSession {
   completed: boolean;
   completion_type?: 'finished' | 'stopped' | 'break' | 'timeout';
   completion_image_url?: string;
+  completion_note?: string;
   log_message_id?: string;
   created_at?: string;
 }
@@ -75,6 +76,7 @@ export type AiReasoningEffort = 'off' | 'low' | 'medium' | 'high';
 export interface ResolvedAiConfig {
   enabled: boolean;
   model: string;
+  decisionModel: string;
   historyLimit: number;
   followUpMessages: number;
   reasoning: AiReasoningEffort;

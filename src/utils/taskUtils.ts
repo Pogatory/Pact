@@ -1,90 +1,139 @@
 import { loadConfig } from './config';
+import { getDb } from '../database/db';
+import { dbAll } from '../database/helpers';
 import { getDayBoundsInTimeZone, getUserTimeZone } from './timezone';
 
+interface CalendarTask {
+  id: string;
+  name: string;
+  startTime: string;
+  calendarLabel: string;
+  fromUnfinished?: boolean;
+}
+
+async function getUserCalendars(guildId: string, userId: string): Promise<Array<{ calendarId: string; label: string }>> {
+  const guildConfig = loadConfig().guilds[guildId];
+  if (!guildConfig?.googleCalendar) return [];
+
+  return Object.entries(guildConfig.googleCalendar)
+    .filter(([, cal]: [string, any]) => cal.userId === userId)
+    .map(([label, cal]: [string, any]) => ({ calendarId: cal.calendarId, label }));
+}
+
 /**
- * Find current or upcoming task for a user from their calendars
- * Returns task within current time or next task within 15 minutes
+ * Find the best task to link to a newly started focus session.
+ *
+ * Priority:
+ *   1. A calendar event currently happening
+ *   2. The next calendar event starting within 15 minutes
+ *   3. The most recent unfinished calendar task from earlier today
+ *      (this is auto-linked as a late task)
  */
-export async function findCurrentOrUpcomingTask(guildId: string, userId: string): Promise<any | null> {
+export async function findTaskForNewSession(
+  guildId: string,
+  userId: string
+): Promise<CalendarTask | null> {
   try {
-    const config = loadConfig();
-    const guildConfig = config.guilds[guildId];
-
-    if (!guildConfig?.googleCalendar) {
-      return null;
-    }
-
-    const userCalendars = Object.entries(guildConfig.googleCalendar)
-      .filter(([, cal]: [string, any]) => cal.userId === userId)
-      .map(([label, cal]: [string, any]) => ({ ...cal, label }));
-
-    if (userCalendars.length === 0) {
-      return null;
-    }
+    const userCalendars = await getUserCalendars(guildId, userId);
+    if (userCalendars.length === 0) return null;
 
     const now = new Date();
     const fifteenMinutesLater = new Date(now.getTime() + 15 * 60 * 1000);
     const timezone = await getUserTimeZone(userId, guildId);
-    const { end: endOfDay } = getDayBoundsInTimeZone(now, timezone);
-
-    let closestTask: any = null;
-    let closestTimeDiff = Infinity;
+    const { start: startOfDay, end: endOfDay } = getDayBoundsInTimeZone(now, timezone);
 
     const { getCalendarClient } = require('../services/googleAuth');
     const calendar = await getCalendarClient();
+
+    const eventsById = new Map<string, { id: string; name: string; start: Date; end: Date; calendarLabel: string }>();
 
     for (const userCal of userCalendars) {
       try {
         const response = await calendar.events.list({
           calendarId: userCal.calendarId,
-          timeMin: now.toISOString(),
+          timeMin: startOfDay.toISOString(),
           timeMax: endOfDay.toISOString(),
           singleEvents: true,
           orderBy: 'startTime',
-          maxResults: 10,
+          maxResults: 50,
         });
 
-        if (response.data.items) {
-          for (const event of response.data.items) {
-            // Skip all-day events
-            if (!event.start?.dateTime || !event.end?.dateTime) continue;
+        for (const event of response.data.items || []) {
+          // Skip all-day events
+          if (!event.id || !event.start?.dateTime || !event.end?.dateTime) continue;
+          if (eventsById.has(event.id)) continue;
 
-            const eventStart = new Date(event.start.dateTime);
-            const eventEnd = new Date(event.end.dateTime);
-
-            // Check if event is currently happening
-            if (now >= eventStart && now <= eventEnd) {
-              return {
-                id: event.id,
-                name: event.summary || 'Untitled',
-                startTime: eventStart.toISOString(),
-                calendarLabel: userCal.label,
-              };
-            }
-
-            // Check if event is within next 15 minutes
-            if (eventStart > now && eventStart <= fifteenMinutesLater) {
-              const timeDiff = eventStart.getTime() - now.getTime();
-              if (timeDiff < closestTimeDiff) {
-                closestTimeDiff = timeDiff;
-                closestTask = {
-                  id: event.id,
-                  name: event.summary || 'Untitled',
-                  startTime: eventStart.toISOString(),
-                  calendarLabel: userCal.label,
-                };
-              }
-            }
-          }
+          eventsById.set(event.id, {
+            id: event.id,
+            name: event.summary || 'Untitled',
+            start: new Date(event.start.dateTime),
+            end: new Date(event.end.dateTime),
+            calendarLabel: userCal.label,
+          });
         }
       } catch (error) {
         console.error(`Error fetching events from ${userCal.label}:`, error);
       }
     }
 
-    return closestTask;
+    const events = Array.from(eventsById.values());
+
+    // 1. Currently happening task (prefer the most recently started one)
+    const currentEvents = events
+      .filter(event => now >= event.start && now <= event.end)
+      .sort((a, b) => b.start.getTime() - a.start.getTime());
+    if (currentEvents.length > 0) {
+      const event = currentEvents[0];
+      return {
+        id: event.id,
+        name: event.name,
+        startTime: event.start.toISOString(),
+        calendarLabel: event.calendarLabel,
+      };
+    }
+
+    // 2. Upcoming task within 15 minutes
+    const upcoming = events
+      .filter(event => event.start > now && event.start <= fifteenMinutesLater)
+      .sort((a, b) => a.start.getTime() - b.start.getTime());
+    if (upcoming.length > 0) {
+      const event = upcoming[0];
+      return {
+        id: event.id,
+        name: event.name,
+        startTime: event.start.toISOString(),
+        calendarLabel: event.calendarLabel,
+      };
+    }
+
+    // 3. Fallback: most recent unfinished task from earlier today.
+    const finishedRows = await dbAll<{ task_id: string }>(
+      getDb(),
+      `SELECT DISTINCT task_id FROM sessions
+       WHERE user_id = ? AND task_id IS NOT NULL AND completion_type = 'finished'`,
+      [userId]
+    );
+    const finishedIds = new Set(finishedRows.map(row => row.task_id));
+
+    const unfinishedEvents = events
+      .filter(event => event.start <= now && !finishedIds.has(event.id))
+      .sort((a, b) => b.start.getTime() - a.start.getTime());
+
+    if (unfinishedEvents.length > 0) {
+      const event = unfinishedEvents[0];
+      console.log(`🔗 Auto-linking unfinished task for ${userId}: ${event.name}`);
+      return {
+        id: event.id,
+        name: event.name,
+        startTime: event.start.toISOString(),
+        calendarLabel: event.calendarLabel,
+        fromUnfinished: true,
+      };
+    }
+
+    return null;
   } catch (error) {
-    console.error('Error finding current/upcoming task:', error);
+    console.error('Error finding task for new session:', error);
     return null;
   }
 }

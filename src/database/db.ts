@@ -36,6 +36,7 @@ function createTables(): void {
         completed BOOLEAN DEFAULT 0,
         completion_type TEXT,
         completion_image_url TEXT,
+        completion_note TEXT,
         log_message_id TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
@@ -93,6 +94,7 @@ function createTables(): void {
         timezone TEXT DEFAULT 'UTC',
         last_summary_date TEXT,
         dm_summary_enabled BOOLEAN DEFAULT 0,
+        last_productivity_review_date TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
@@ -232,6 +234,54 @@ function createTables(): void {
       )
     `);
 
+    // Toggle for the separate custom habit tracker
+    db.run(`
+      CREATE TABLE IF NOT EXISTS habit_system_settings (
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        enabled BOOLEAN DEFAULT 1,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, guild_id)
+      )
+    `);
+
+    // User-defined habits with streak state
+    db.run(`
+      CREATE TABLE IF NOT EXISTS habit_definitions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT,
+        completion_time_minutes INTEGER,
+        current_streak INTEGER DEFAULT 0,
+        consecutive_misses INTEGER DEFAULT 0,
+        start_date TEXT NOT NULL,
+        last_streak_date TEXT,
+        active BOOLEAN DEFAULT 1,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Completed custom habits per local date
+    db.run(`
+      CREATE TABLE IF NOT EXISTS habit_completions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        habit_id INTEGER NOT NULL,
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        date_key TEXT NOT NULL,
+        completed_at TEXT NOT NULL,
+        on_time BOOLEAN,
+        proof_verified BOOLEAN,
+        proof_image_url TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (habit_id, date_key)
+      )
+    `);
+
     // Indexes for the queries that run on every session/paginated stats view
     db.run('CREATE INDEX IF NOT EXISTS idx_sessions_user_join ON sessions(user_id, join_time)');
     db.run('CREATE INDEX IF NOT EXISTS idx_sessions_open ON sessions(user_id, leave_time)');
@@ -243,6 +293,8 @@ function createTables(): void {
     db.run('CREATE INDEX IF NOT EXISTS idx_fleeting_notes_due ON fleeting_notes(status, reminder_at, update_at)');
     db.run('CREATE INDEX IF NOT EXISTS idx_accountability_links_user ON accountability_links(user_id, status)');
     db.run('CREATE INDEX IF NOT EXISTS idx_accountability_links_partner ON accountability_links(partner_user_id, status)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_habit_definitions_user ON habit_definitions(user_id, guild_id, active)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_habit_completions_user_date ON habit_completions(user_id, guild_id, date_key)');
 
     // Migrate existing tables - add new columns if they don't exist
     db.all("PRAGMA table_info(user_settings)", [], (err, columns: any[]) => {
@@ -266,6 +318,25 @@ function createTables(): void {
           db.run("ALTER TABLE user_settings ADD COLUMN dm_summary_enabled BOOLEAN DEFAULT 0", (err) => {
             if (err) console.error('Error adding dm_summary_enabled column:', err);
             else console.log('Added dm_summary_enabled column to user_settings');
+          });
+        }
+        const hasLastProductivityReview = columns.some(col => col.name === 'last_productivity_review_date');
+        if (!hasLastProductivityReview) {
+          db.run("ALTER TABLE user_settings ADD COLUMN last_productivity_review_date TEXT", (err) => {
+            if (err) console.error('Error adding last_productivity_review_date column:', err);
+            else console.log('Added last_productivity_review_date column to user_settings');
+          });
+        }
+      }
+    });
+
+    db.all("PRAGMA table_info(sessions)", [], (err, columns: any[]) => {
+      if (!err && columns) {
+        const hasCompletionNote = columns.some(col => col.name === 'completion_note');
+        if (!hasCompletionNote) {
+          db.run("ALTER TABLE sessions ADD COLUMN completion_note TEXT", (err) => {
+            if (err) console.error('Error adding completion_note column to sessions:', err);
+            else console.log('Added completion_note column to sessions');
           });
         }
       }

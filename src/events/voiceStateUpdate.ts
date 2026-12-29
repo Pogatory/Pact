@@ -6,7 +6,7 @@ import {
   getActiveSession,
 } from '../database/queries';
 import { logSessionStart, scheduleSessionTimeout, cancelSessionTimeout, cancelBreakTimeout, clearBreakStatus } from '../services/sessionService';
-import { findCurrentOrUpcomingTask } from '../utils/taskUtils';
+import { findTaskForNewSession } from '../utils/taskUtils';
 import { loadConfig } from '../utils/config';
 import { getDb } from '../database/db';
 import { dbRun } from '../database/helpers';
@@ -28,15 +28,16 @@ async function handleJoinedFocusChannel(
     const sessionId = await dbLogSessionStart(userId, userName);
     console.log(`✅ ${userName} joined focus session`);
 
-    // Try to auto-associate with current or upcoming calendar task
-    const task = await findCurrentOrUpcomingTask(guildId, userId);
+    // Auto-associate with a current/upcoming task, or fall back to the most
+    // recent unfinished task from earlier today (which counts as late).
+    const task = await findTaskForNewSession(guildId, userId);
     if (task) {
       await dbRun(
         getDb(),
         'UPDATE sessions SET task_id = ?, task_name = ?, task_start_time = ? WHERE id = ?',
         [task.id, task.name, task.startTime, sessionId]
       );
-      console.log(`📋 Auto-linked session to task: ${task.name}`);
+      console.log(`📋 Auto-linked session to task: ${task.name}${task.fromUnfinished ? ' (unfinished/late)' : ''}`);
     }
 
     await logSessionStart(client, guildId, userId, userName, sessionId);

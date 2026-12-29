@@ -4,9 +4,7 @@ import {
   PermissionFlagsBits,
   EmbedBuilder,
 } from 'discord.js';
-import fs from 'fs';
-import path from 'path';
-import { Config } from '../types';
+import { loadConfig, saveConfig } from '../utils/config';
 import { getAuthUrl } from '../services/googleAuth';
 
 function isPlaceholderCalendarId(value?: string | null): boolean {
@@ -151,15 +149,7 @@ async function handleAdd(interaction: ChatInputCommandInteraction): Promise<void
     return;
   }
 
-  // Load config
-  const configPath = path.join(__dirname, '..', '..', 'config.json');
-  let config: Config;
-
-  try {
-    config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-  } catch (error) {
-    config = { reminderDelayMinutes: 3, guilds: {} };
-  }
+  const config = loadConfig();
 
   // Initialize guild config if needed
   if (!config.guilds[interaction.guildId]) {
@@ -175,8 +165,7 @@ async function handleAdd(interaction: ChatInputCommandInteraction): Promise<void
     userId: user.id,
   };
 
-  // Save config
-  fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+  saveConfig(config);
 
   const embed = new EmbedBuilder()
     .setColor(0x57f287)
@@ -203,22 +192,11 @@ async function handleRemove(interaction: ChatInputCommandInteraction): Promise<v
   const user = interaction.options.getUser('user', true);
   const label = interaction.options.getString('label', true);
 
-  // Load config
-  const configPath = path.join(__dirname, '..', '..', 'config.json');
-  let config: Config;
+  const config = loadConfig();
+  const calendar = config.guilds[interaction.guildId]?.googleCalendar?.[label];
 
-  try {
-    config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-  } catch (error) {
-    await interaction.reply({
-      content: '❌ No configuration found.',
-      ephemeral: true,
-    });
-    return;
-  }
-
-  // Check if calendar exists
-  if (!config.guilds[interaction.guildId]?.googleCalendar?.[label]) {
+  // Check if calendar exists and belongs to the specified user
+  if (!calendar || calendar.userId !== user.id) {
     await interaction.reply({
       content: `❌ No calendar found with label "${label}" for ${user.username}.`,
       ephemeral: true,
@@ -234,8 +212,7 @@ async function handleRemove(interaction: ChatInputCommandInteraction): Promise<v
     delete config.guilds[interaction.guildId].googleCalendar;
   }
 
-  // Save config
-  fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+  saveConfig(config);
 
   await interaction.reply({
     content: `✅ Removed calendar "${label}" for <@${user.id}>`,
@@ -251,20 +228,7 @@ async function handleList(interaction: ChatInputCommandInteraction): Promise<voi
     return;
   }
 
-  // Load config
-  const configPath = path.join(__dirname, '..', '..', 'config.json');
-  let config: Config;
-
-  try {
-    config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-  } catch (error) {
-    await interaction.reply({
-      content: '❌ No configuration found.',
-      ephemeral: true,
-    });
-    return;
-  }
-
+  const config = loadConfig();
   const guildConfig = config.guilds[interaction.guildId];
   if (!guildConfig?.googleCalendar || Object.keys(guildConfig.googleCalendar).length === 0) {
     await interaction.reply({

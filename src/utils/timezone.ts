@@ -202,24 +202,15 @@ export function formatTimeInTimeZone(
 /**
  * Look up a user's configured timezone (falling back to UTC).
  */
-export async function getUserTimeZone(userId: string, guildId?: string): Promise<string> {
+export async function getUserTimeZone(userId: string, _guildId?: string): Promise<string> {
   try {
     const db = getDb();
-    let row: { timezone?: string } | undefined;
-    if (guildId) {
-      row = await dbGet<{ timezone?: string }>(
-        db,
-        'SELECT timezone FROM user_settings WHERE user_id = ? AND guild_id = ?',
-        [userId, guildId]
-      );
-    }
-    if (!row) {
-      row = await dbGet<{ timezone?: string }>(
-        db,
-        'SELECT timezone FROM user_settings WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1',
-        [userId]
-      );
-    }
+    // user_settings is keyed by user_id (one row per user).
+    const row = await dbGet<{ timezone?: string }>(
+      db,
+      'SELECT timezone FROM user_settings WHERE user_id = ?',
+      [userId]
+    );
     return resolveTimeZone(row?.timezone);
   } catch {
     return DEFAULT_TIMEZONE;

@@ -103,7 +103,7 @@ async function handleSessionButton(interaction: ButtonInteraction): Promise<void
         'finished'
       );
       await interaction.editReply({
-        content: '✅ Session marked as completed! Use `/upload` to add a screenshot if you have one.',
+        content: '✅ Session marked as completed! Use `/session upload` to add a screenshot if you have one.',
       });
     } else if (action === 'stop') {
       await completeSession(
@@ -275,7 +275,7 @@ async function handleTaskSelection(interaction: any): Promise<void> {
 
     if (!taskId || !Number.isFinite(startMs)) {
       await interaction.update({
-        content: '❌ This task list is outdated. Please run `/task` again.',
+        content: '❌ This task list is outdated. Please run `/session task` again.',
         components: [],
       });
       return;

@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { initDatabase } from './database/db';
 import { startCalendarMonitoring } from './services/calendarService';
 import { initErrorLogger, logError } from './utils/errorLogger';
+import { loadConfig } from './utils/config';
 
 dotenv.config();
 
@@ -66,24 +67,15 @@ for (const file of eventFiles) {
 initDatabase();
 
 // Load config for admin user ID
-const configPath = path.join(__dirname, '..', 'config.json');
-let adminUserId: string | undefined;
-try {
-  const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-  adminUserId = config.adminUserId;
-} catch (error) {
-  console.error('❌ Error loading config.json:', error);
-}
+const adminUserId = loadConfig().adminUserId;
 
 // Start calendar monitoring and daily summaries when ready
 client.once('ready', () => {
   console.log('✅ Bot is ready!');
   
-  // Initialize error logger
-  if (adminUserId) {
-    initErrorLogger(client, adminUserId);
-    console.log('✅ Error logger initialized');
-  }
+  // Initialize error logger (admin user is optional and can be changed later)
+  initErrorLogger(client, adminUserId);
+  console.log(adminUserId ? '✅ Error logger initialized' : 'ℹ️ Error logger initialized (no admin user set)');
   
   // Set cached client for session service
   const { setCachedClient, startSessionMaintenance } = require('./services/sessionService');
@@ -102,6 +94,12 @@ client.once('ready', () => {
 
   const { startAccountabilityScheduler } = require('./services/accountabilityService');
   startAccountabilityScheduler(client);
+
+  const { startHabitScheduler } = require('./services/customHabitService');
+  startHabitScheduler(client);
+
+  const { startProductivityReviewScheduler } = require('./services/productivityReviewService');
+  startProductivityReviewScheduler(client);
 });
 
 // Handle network errors gracefully

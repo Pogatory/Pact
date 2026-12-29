@@ -9,13 +9,13 @@ import {
 } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbGet } from '../database/helpers';
-import { logBreakStart, logSessionEnd } from '../database/queries';
+import { logBreakStart } from '../database/queries';
 import { cancelSessionTimeout, scheduleBreakEnd, updateBreakStatus } from './sessionService';
 
 /**
  * Shared break-start flow used by both the select menu and the custom modal.
- * Logs the break, closes the current focus session, cancels pending session
- * timeouts and schedules the break reminder/timeout.
+ * Logs the break, keeps the current focus session open, cancels pending
+ * session timeouts and schedules the break reminder/timeout.
  */
 export async function startBreak(
   client: Client,
@@ -27,7 +27,6 @@ export async function startBreak(
   breakType: string
 ): Promise<Date> {
   await logBreakStart(userId, userName, focusDuration, breakDuration, breakType);
-  await logSessionEnd(userId);
 
   const breakEndTime = new Date(Date.now() + breakDuration * 60 * 1000);
   cancelSessionTimeout(guildId, userId);

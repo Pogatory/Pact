@@ -31,6 +31,44 @@ const twoHourBreakReminders = new Map<string, NodeJS.Timeout>();
 const allTasksNotified = new Set<string>(); // `${userId}:${dateKey}` -> congrats already sent
 let cachedClient: Client | null = null;
 
+/**
+ * Focus time for a session, excluding any break time recorded during it.
+ */
+export async function getEffectiveSessionDurationMinutes(
+  userId: string,
+  joinTime: Date,
+  endTime: Date = new Date()
+): Promise<number> {
+  const totalMs = Math.max(0, endTime.getTime() - joinTime.getTime());
+  if (totalMs === 0) return 0;
+
+  try {
+    const breaks = await dbAll<any>(
+      getDb(),
+      `SELECT start_time, end_time FROM breaks
+       WHERE user_id = ?
+         AND datetime(start_time) >= datetime(?)
+         AND datetime(start_time) <= datetime(?)`,
+      [userId, joinTime.toISOString(), endTime.toISOString()]
+    );
+
+    let breakMs = 0;
+    for (const brk of breaks) {
+      const startMs = new Date(brk.start_time).getTime();
+      const endMs = brk.end_time ? new Date(brk.end_time).getTime() : endTime.getTime();
+      if (isNaN(startMs) || isNaN(endMs)) continue;
+      const overlapStart = Math.max(startMs, joinTime.getTime());
+      const overlapEnd = Math.min(endMs, endTime.getTime());
+      if (overlapEnd > overlapStart) breakMs += overlapEnd - overlapStart;
+    }
+
+    return Math.max(0, Math.floor((totalMs - breakMs) / 60000));
+  } catch (error) {
+    console.error('Error calculating session duration excluding breaks:', error);
+    return Math.max(0, Math.floor(totalMs / 60000));
+  }
+}
+
 async function getTextChannel(
   client: Client,
   guildId: string,
@@ -218,8 +256,8 @@ async function checkAllTasksCompleted(
     const db = getDb();
     const userSettings = await dbGet<any>(
       db,
-      'SELECT personal_channel_id FROM user_settings WHERE user_id = ? AND guild_id = ?',
-      [userId, guildId]
+      'SELECT personal_channel_id FROM user_settings WHERE user_id = ?',
+      [userId]
     );
     if (!userSettings?.personal_channel_id) {
       console.log(`No personal channel set for user ${userId}`);
@@ -362,6 +400,10 @@ async function buildSessionEmbed(
     });
   }
 
+  if (session.completion_note && !note) {
+    embed.addFields({ name: '📝 Note', value: String(session.completion_note).slice(0, 1024), inline: false });
+  }
+
   if (imageUrl) {
     embed.setImage(imageUrl);
   }
@@ -392,14 +434,22 @@ async function discardIfInvalid(sessionId: number, duration: number): Promise<st
 /**
  * Handle session completion and update embed
  */
+export interface CompleteSessionResult {
+  sessionId: number;
+  durationMinutes: number;
+  completionType: CompletionType;
+  discardedNote?: string;
+}
+
 export async function completeSession(
   client: Client,
   guildId: string,
   userId: string,
   userName: string,
   completionType: CompletionType,
-  imageUrl?: string
-): Promise<void> {
+  imageUrl?: string,
+  note?: string
+): Promise<CompleteSessionResult | null> {
   try {
     const db = getDb();
     const session = await dbGet<any>(
@@ -410,14 +460,16 @@ export async function completeSession(
 
     if (!session) {
       console.log(`No active session found for ${userName}`);
-      return;
+      return null;
     }
 
     const now = new Date();
-    const duration = Math.max(
-      0,
-      Math.floor((now.getTime() - new Date(session.join_time).getTime()) / (1000 * 60))
+    const duration = await getEffectiveSessionDurationMinutes(
+      userId,
+      new Date(session.join_time),
+      now
     );
+    const normalizedNote = note?.trim() ? note.trim().slice(0, 500) : null;
 
     await dbRun(
       db,
@@ -426,7 +478,8 @@ export async function completeSession(
            duration_minutes = ?,
            completed = ?,
            completion_type = ?,
-           completion_image_url = ?
+           completion_image_url = ?,
+           completion_note = ?
        WHERE id = ?`,
       [
         now.toISOString(),
@@ -434,6 +487,7 @@ export async function completeSession(
         completionType === 'finished' ? 1 : 0,
         completionType,
         imageUrl || null,
+        normalizedNote,
         session.id,
       ]
     );
@@ -443,13 +497,32 @@ export async function completeSession(
     // Clear any pending timeouts
     cancelSessionTimeout(guildId, userId);
 
-    await updateSessionEmbed(client, guildId, session, duration, completionType, imageUrl, discardNote);
+    // If the user completes the session while a break is still open, close it.
+    const activeBreak = await getActiveBreak(userId);
+    if (activeBreak) {
+      const breakEnd = new Date(activeBreak.start_time);
+      breakEnd.setMinutes(breakEnd.getMinutes() + activeBreak.break_duration_minutes);
+      const returnedOnTime = now <= new Date(breakEnd.getTime() + 5 * 60 * 1000);
+      await logBreakEnd(userId, returnedOnTime).catch(() => undefined);
+      cancelBreakTimeout(guildId, userId);
+    }
+
+    const sessionWithNote = { ...session, completion_note: normalizedNote };
+    await updateSessionEmbed(client, guildId, sessionWithNote, duration, completionType, imageUrl, discardNote ?? undefined);
 
     if (completionType === 'finished' && !discardNote) {
       await checkAllTasksCompleted(client, guildId, userId);
     }
+
+    return {
+      sessionId: session.id,
+      durationMinutes: duration,
+      completionType,
+      discardedNote: discardNote,
+    };
   } catch (error) {
     console.error('Error completing session:', error);
+    return null;
   }
 }
 
@@ -598,9 +671,9 @@ export function scheduleSessionTimeout(
 
       await logChannel.send(
         `⚠️ <@${userId}> You left the focus session. Please mark your session status within 5 minutes:\n` +
-        `• Use \`/finish\` if you completed your task\n` +
-        `• Use \`/stop\` if the task is unfinished\n` +
-        `• Use \`/break\` if you're taking a break`
+        `• Use \`/session finish\` if you completed your task\n` +
+        `• Use \`/session stop\` if the task is unfinished\n` +
+        `• Use \`/session break\` if you're taking a break`
       );
 
       const storedTimeouts = sessionTimeouts.get(timeoutKey);

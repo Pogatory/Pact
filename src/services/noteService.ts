@@ -104,12 +104,14 @@ async function checkDueNotes(client: Client): Promise<void> {
         if (note.reminder_at && new Date(note.reminder_at).getTime() <= Date.now()) {
           // Reminder notifications are intentionally just a ping in DMs.
           const content = `<@${note.user_id}> Reminder: ${note.content}`;
-          await sendUserDM(client, note.user_id, content);
-          await dbRun(
-            db,
-            `UPDATE fleeting_notes SET reminder_at = NULL, updated_at = ? WHERE id = ?`,
-            [new Date().toISOString(), note.id]
-          );
+          const sent = await sendUserDM(client, note.user_id, content);
+          if (sent) {
+            await dbRun(
+              db,
+              `UPDATE fleeting_notes SET reminder_at = NULL, updated_at = ? WHERE id = ?`,
+              [new Date().toISOString(), note.id]
+            );
+          }
         }
 
         if (note.update_at && new Date(note.update_at).getTime() <= Date.now()) {
@@ -120,19 +122,21 @@ async function checkDueNotes(client: Client): Promise<void> {
             .addFields({ name: 'Priority', value: note.priority || 'medium', inline: true })
             .setTimestamp();
 
-          await sendUserDM(client, note.user_id, {
+          const sent = await sendUserDM(client, note.user_id, {
             content: `<@${note.user_id}> Update check-in for note #${note.id}`,
             embeds: [embed],
             components: [buildUpdateButtons(note.id)],
           });
 
-          // Clear update_at so the same notification doesn't repeat. The
-          // buttons let the user reschedule it if they want another nudge.
-          await dbRun(
-            db,
-            `UPDATE fleeting_notes SET update_at = NULL, updated_at = ? WHERE id = ?`,
-            [new Date().toISOString(), note.id]
-          );
+          // Only clear update_at after a successful DM so failed DMs are retried
+          // instead of silently swallowed.
+          if (sent) {
+            await dbRun(
+              db,
+              `UPDATE fleeting_notes SET update_at = NULL, updated_at = ? WHERE id = ?`,
+              [new Date().toISOString(), note.id]
+            );
+          }
         }
       } catch (error) {
         console.error(`Failed to process note ${note.id}:`, error);
