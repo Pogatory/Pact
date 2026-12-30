@@ -27,7 +27,7 @@ const SECTIONS: Array<{ name: string; value: string }> = [
   {
     name: 'Notes, accountability & lockdown',
     value: [
-      '`/notes add content:<text> [reminder] [update] [priority]` — add a note',
+      '`/notes add content:<text> [reminder] [priority]` — add a note',
       '`/notes list [include_cleared]` — visible compiled note list',
       '`/notes edit id:<n> ...` / `complete` / `delete` / `clear-completed`',
       '`/accountability invite|partners|remove|config|status` — partner alerts',

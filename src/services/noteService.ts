@@ -21,7 +21,6 @@ export interface FleetingNoteRow {
   priority: string;
   status: string;
   reminder_at?: string | null;
-  update_at?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -56,7 +55,7 @@ async function sendUserDM(
   }
 }
 
-function buildUpdateButtons(noteId: number): ActionRowBuilder<ButtonBuilder> {
+function buildReminderButtons(noteId: number): ActionRowBuilder<ButtonBuilder> {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
       .setCustomId(`note:clear:${noteId}`)
@@ -92,51 +91,36 @@ async function checkDueNotes(client: Client): Promise<void> {
       db,
       `SELECT * FROM fleeting_notes
        WHERE status = 'active'
-         AND (
-           (reminder_at IS NOT NULL AND datetime(reminder_at) <= datetime(?))
-           OR (update_at IS NOT NULL AND datetime(update_at) <= datetime(?))
-         )`,
-      [nowIso, nowIso]
+         AND reminder_at IS NOT NULL
+         AND datetime(reminder_at) <= datetime(?)`,
+      [nowIso]
     );
 
     for (const note of notes) {
       try {
-        if (note.reminder_at && new Date(note.reminder_at).getTime() <= Date.now()) {
-          // Reminder notifications are intentionally just a ping in DMs.
-          const content = `<@${note.user_id}> Reminder: ${note.content}`;
-          const sent = await sendUserDM(client, note.user_id, content);
-          if (sent) {
-            await dbRun(
-              db,
-              `UPDATE fleeting_notes SET reminder_at = NULL, updated_at = ? WHERE id = ?`,
-              [new Date().toISOString(), note.id]
-            );
-          }
-        }
+        if (!note.reminder_at || new Date(note.reminder_at).getTime() > Date.now()) continue;
 
-        if (note.update_at && new Date(note.update_at).getTime() <= Date.now()) {
-          const embed = new EmbedBuilder()
-            .setColor(0x5865f2)
-            .setTitle('Fleeting note update')
-            .setDescription(note.content)
-            .addFields({ name: 'Priority', value: note.priority || 'medium', inline: true })
-            .setTimestamp();
+        const embed = new EmbedBuilder()
+          .setColor(0x5865f2)
+          .setTitle('Fleeting note reminder')
+          .setDescription(note.content)
+          .addFields({ name: 'Priority', value: note.priority || 'medium', inline: true })
+          .setTimestamp();
 
-          const sent = await sendUserDM(client, note.user_id, {
-            content: `<@${note.user_id}> Update check-in for note #${note.id}`,
-            embeds: [embed],
-            components: [buildUpdateButtons(note.id)],
-          });
+        const sent = await sendUserDM(client, note.user_id, {
+          content: `<@${note.user_id}> Reminder for note #${note.id}`,
+          embeds: [embed],
+          components: [buildReminderButtons(note.id)],
+        });
 
-          // Only clear update_at after a successful DM so failed DMs are retried
-          // instead of silently swallowed.
-          if (sent) {
-            await dbRun(
-              db,
-              `UPDATE fleeting_notes SET update_at = NULL, updated_at = ? WHERE id = ?`,
-              [new Date().toISOString(), note.id]
-            );
-          }
+        // Only clear reminder_at after a successful DM so failed DMs are retried
+        // instead of silently swallowed.
+        if (sent) {
+          await dbRun(
+            db,
+            `UPDATE fleeting_notes SET reminder_at = NULL, updated_at = ? WHERE id = ?`,
+            [new Date().toISOString(), note.id]
+          );
         }
       } catch (error) {
         console.error(`Failed to process note ${note.id}:`, error);
@@ -181,7 +165,7 @@ export async function handleNoteButton(interaction: ButtonInteraction): Promise<
     if (action === 'clear') {
       await dbRun(
         db,
-        `UPDATE fleeting_notes SET status = 'cleared', reminder_at = NULL, update_at = NULL, updated_at = ? WHERE id = ?`,
+        `UPDATE fleeting_notes SET status = 'cleared', reminder_at = NULL, updated_at = ? WHERE id = ?`,
         [new Date().toISOString(), noteId]
       );
       await interaction.editReply({
@@ -202,12 +186,12 @@ export async function handleNoteButton(interaction: ButtonInteraction): Promise<
       const next = new Date(Date.now() + delayMinutes * 60 * 1000).toISOString();
       await dbRun(
         db,
-        'UPDATE fleeting_notes SET update_at = ?, updated_at = ? WHERE id = ?',
+        'UPDATE fleeting_notes SET reminder_at = ?, updated_at = ? WHERE id = ?',
         [next, new Date().toISOString(), noteId]
       );
       const tz = await getUserTimeZone(note.user_id, note.guild_id ?? undefined).catch(() => 'UTC');
       await interaction.editReply({
-        content: `Update delayed until ${formatNoteDateTime(next, tz)}.\nNote #${noteId}: ${note.content}`,
+        content: `Reminder delayed until ${formatNoteDateTime(next, tz)}.\nNote #${noteId}: ${note.content}`,
         embeds: [],
         components: [],
       });

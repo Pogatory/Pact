@@ -171,7 +171,7 @@ function createTables(): void {
       )
     `);
 
-    // Fleeting notes - personal notes with reminder/update notifications via DM
+    // Fleeting notes - personal notes with reminder notifications via DM
     db.run(`
       CREATE TABLE IF NOT EXISTS fleeting_notes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,7 +181,6 @@ function createTables(): void {
         priority TEXT DEFAULT 'medium',
         status TEXT DEFAULT 'active',
         reminder_at TEXT,
-        update_at TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
@@ -290,7 +289,6 @@ function createTables(): void {
     db.run('CREATE INDEX IF NOT EXISTS idx_calendar_changes_user_detected ON calendar_changes(user_id, detected_at)');
     db.run('CREATE INDEX IF NOT EXISTS idx_habit_submissions_user ON habit_submissions(user_id, guild_id, submission_time)');
     db.run('CREATE INDEX IF NOT EXISTS idx_fleeting_notes_user_status ON fleeting_notes(user_id, status)');
-    db.run('CREATE INDEX IF NOT EXISTS idx_fleeting_notes_due ON fleeting_notes(status, reminder_at, update_at)');
     db.run('CREATE INDEX IF NOT EXISTS idx_accountability_links_user ON accountability_links(user_id, status)');
     db.run('CREATE INDEX IF NOT EXISTS idx_accountability_links_partner ON accountability_links(partner_user_id, status)');
     db.run('CREATE INDEX IF NOT EXISTS idx_habit_definitions_user ON habit_definitions(user_id, guild_id, active)');
@@ -351,6 +349,25 @@ function createTables(): void {
             else console.log('Added justification_message_id column to calendar_changes');
           });
         }
+      }
+    });
+
+    // Fleeting notes migration: old update_at check-ins become reminder_at;
+    // the separate ping-only reminder_at column is retired.
+    db.all("PRAGMA table_info(fleeting_notes)", [], (err, columns: any[]) => {
+      if (!err && columns) {
+        const hasUpdateAt = columns.some(col => col.name === 'update_at');
+        db.serialize(() => {
+          if (hasUpdateAt) {
+            db.run("UPDATE fleeting_notes SET reminder_at = update_at WHERE update_at IS NOT NULL");
+            db.run('DROP INDEX IF EXISTS idx_fleeting_notes_due');
+            db.run('ALTER TABLE fleeting_notes DROP COLUMN update_at', (dropErr) => {
+              if (dropErr) console.error('Error dropping update_at column:', dropErr);
+              else console.log('Migrated fleeting_notes update_at into reminder_at');
+            });
+          }
+          db.run('CREATE INDEX IF NOT EXISTS idx_fleeting_notes_due ON fleeting_notes(status, reminder_at)');
+        });
       }
     });
 

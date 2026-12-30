@@ -31,13 +31,7 @@ export const data = new SlashCommandBuilder()
       .addStringOption(opt =>
         opt
           .setName('reminder')
-          .setDescription('When to ping you in DMs, e.g. "in 2h", "tomorrow 09:00", "2026-01-02 18:30"')
-          .setRequired(false)
-      )
-      .addStringOption(opt =>
-        opt
-          .setName('update')
-          .setDescription('When to DM you an update check-in with clear/delay options')
+          .setDescription('When to DM you a reminder with clear/delay options')
           .setRequired(false)
       )
       .addStringOption(opt =>
@@ -69,7 +63,6 @@ export const data = new SlashCommandBuilder()
       )
       .addStringOption(opt => opt.setName('content').setDescription('New note text').setRequired(false).setMaxLength(1000))
       .addStringOption(opt => opt.setName('reminder').setDescription('New reminder time, or "none"').setRequired(false))
-      .addStringOption(opt => opt.setName('update').setDescription('New update check-in time, or "none"').setRequired(false))
       .addStringOption(opt =>
         opt
           .setName('priority')
@@ -122,12 +115,9 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         return;
       }
       const reminderRaw = interaction.options.getString('reminder');
-      const updateRaw = interaction.options.getString('update');
       const priority = interaction.options.getString('priority') ?? 'medium';
 
       let reminderIso: string | null = null;
-      let updateIso: string | null = null;
-
       if (reminderRaw) {
         const parsed = parseDateInput(reminderRaw, timezone);
         if (!parsed.ok) {
@@ -136,28 +126,19 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         }
         reminderIso = parsed.iso;
       }
-      if (updateRaw) {
-        const parsed = parseDateInput(updateRaw, timezone);
-        if (!parsed.ok) {
-          await interaction.reply({ content: `Invalid update date/time. ${DATE_HELP}`, ephemeral: true });
-          return;
-        }
-        updateIso = parsed.iso;
-      }
 
       const nowIso = new Date().toISOString();
       const result = await dbRun(
         db,
         `INSERT INTO fleeting_notes
-         (user_id, guild_id, content, priority, status, reminder_at, update_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
-        [userId, guildId, content, priority, reminderIso, updateIso, nowIso, nowIso]
+         (user_id, guild_id, content, priority, status, reminder_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+        [userId, guildId, content, priority, reminderIso, nowIso, nowIso]
       );
 
       const lines = [`Created note #${result.lastID}: ${content}`];
       lines.push(`Priority: ${priority}`);
-      if (reminderIso) lines.push(`Reminder: ${formatNoteDateTime(reminderIso, timezone)} (DM ping)`);
-      if (updateIso) lines.push(`Update check-in: ${formatNoteDateTime(updateIso, timezone)} (DM with clear/delay buttons)`);
+      if (reminderIso) lines.push(`Reminder: ${formatNoteDateTime(reminderIso, timezone)} (DM with clear/delay buttons)`);
       await interaction.reply({ content: lines.join('\n'), ephemeral: true });
       return;
     }
@@ -189,7 +170,6 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         const parts: string[] = [note.content];
         if (note.status !== 'active') parts.push(`Status: ${note.status}`);
         if (note.reminder_at) parts.push(`Reminder: ${formatNoteDateTime(note.reminder_at, timezone)}`);
-        if (note.update_at) parts.push(`Update check-in: ${formatNoteDateTime(note.update_at, timezone)}`);
         embed.addFields({
           name: `#${note.id} • ${String(note.priority || 'medium').toUpperCase()}`,
           value: parts.join('\n').slice(0, 1024),
@@ -231,21 +211,14 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       }
       const newContent = newContentRaw !== null ? newContentRaw.trim() : null;
       const reminderRaw = interaction.options.getString('reminder');
-      const updateRaw = interaction.options.getString('update');
       const newPriority = interaction.options.getString('priority');
 
-      if (
-        newContent === null &&
-        reminderRaw === null &&
-        updateRaw === null &&
-        newPriority === null
-      ) {
+      if (newContent === null && reminderRaw === null && newPriority === null) {
         await interaction.reply({ content: 'No changes were provided.', ephemeral: true });
         return;
       }
 
       let reminderIso = note.reminder_at ?? null;
-      let updateIso = note.update_at ?? null;
       if (reminderRaw !== null) {
         const parsed = parseDateInput(reminderRaw, timezone);
         if (!parsed.ok) {
@@ -254,25 +227,16 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         }
         reminderIso = parsed.iso;
       }
-      if (updateRaw !== null) {
-        const parsed = parseDateInput(updateRaw, timezone);
-        if (!parsed.ok) {
-          await interaction.reply({ content: `Invalid update date/time. ${DATE_HELP}`, ephemeral: true });
-          return;
-        }
-        updateIso = parsed.iso;
-      }
 
       await dbRun(
         db,
         `UPDATE fleeting_notes
-         SET content = ?, priority = ?, reminder_at = ?, update_at = ?, updated_at = ?
+         SET content = ?, priority = ?, reminder_at = ?, updated_at = ?
          WHERE id = ? AND user_id = ?`,
         [
           newContent !== null ? newContent : note.content,
           newPriority ?? note.priority,
           reminderIso,
-          updateIso,
           new Date().toISOString(),
           noteId,
           userId,
@@ -288,7 +252,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       const result = await dbRun(
         db,
         `UPDATE fleeting_notes
-         SET status = 'cleared', reminder_at = NULL, update_at = NULL, updated_at = ?
+         SET status = 'cleared', reminder_at = NULL, updated_at = ?
          WHERE id = ? AND user_id = ?`,
         [new Date().toISOString(), noteId, userId]
       );

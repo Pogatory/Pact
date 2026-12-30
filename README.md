@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 3.0.0
+**Version:** 3.1.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar integration, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, and an AI chatbot using the Flowmodoro framework.
 
@@ -16,7 +16,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 💡 **Voice Reminders**: Pings users 3–4 minutes after a scheduled task start (configurable) if they are not in the focus voice channel
 - ⚖️ **Calendar Change Justifications**: Detects deleted/renamed/rescheduled tasks and asks users to explain changes with `/justify`
 - 📊 **Daily Focus Summaries**: Per-user daily summary in a personal channel or private DMs with completed, unfinished, and missed tasks plus calendar changes
-- 🗒️ **Fleeting Notes**: Personal notes with optional reminder and update check-in dates; reminders ping you in DMs and update check-ins include clear/delay buttons
+- 🗒️ **Fleeting Notes**: Personal notes with optional reminder dates; reminders are sent in DMs with clear/delay buttons
 - 🎯 **Custom Habit Tracker**: Toggleable per-user habit list with deadlines, streak tracking, proof-image analysis, and decision-model on-time verification (5-minute grace)
 - 📈 **Productivity Reviews**: Weekly decision-model evaluation of collected stats; declines send focus reminders and lockdown suggestions to you and accountability partners, improvements send congratulations with a graph
 - ⚙️ **Config Command**: `/config` lets admins view and edit `config.json` AI, reminder, and session-policy settings in Discord
@@ -28,7 +28,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🌐 **Per-User Timezones**: IANA timezone support for summaries, daily stats, habit cutoffs, calendar days, and `/session modify`
 - 🗂️ **Habit Tracker & Tokens**: Daily habit image submissions with early/late windows, a token gacha, token balance, and reward spending
 - 🗄️ **Database Logging**: SQLite database for sessions, breaks, reminders, calendar changes, habit submissions, tokens, and settings
-- 🤖 **AI Chatbot**: Ping the bot in any channel or thread and it replies using recent chat context and image attachments via OpenRouter; follow-ups pass a decisions-model relevance check, and the bot can use tools for notes, progress, habits, and calendar tasks
+- 🤖 **AI Chatbot**: Ping the bot in any channel or thread and it replies using recent chat context and image attachments via OpenRouter; follow-ups pass a decisions-model relevance check, and the bot can use tools for notes, productivity insights, progress, habits, and calendar tasks
 - 🔐 **Admin Tools**: Server setup, calendar management, feature flags, graceful shutdown, and centralized error logging
 
 ## Commands
@@ -68,9 +68,9 @@ Commands are grouped into 15 focused slash commands:
 ### Notes, Accountability & Lockdown
 
 - `/notes add|list|edit|complete|delete|clear-completed` - Manage fleeting notes
-  - `/notes add content:<text> [reminder:<time>] [update:<time>] [priority:<low|medium|high>]` - Add a note with optional reminder and update check-in dates (e.g. `in 2h`, `tomorrow 09:00`, `2026-01-02 18:30`)
+  - `/notes add content:<text> [reminder:<time>] [priority:<low|medium|high>]` - Add a note with an optional reminder date (e.g. `in 2h`, `tomorrow 09:00`, `2026-01-02 18:30`)
   - `/notes list [include_cleared:<true|false>]` - Post a visible compiled list of your notes
-  - `/notes edit id:<n> [content] [reminder] [update] [priority]` - Edit a note; use `none` to clear a reminder or update date
+  - `/notes edit id:<n> [content] [reminder] [priority]` - Edit a note; use `none` to clear the reminder
   - `/notes complete id:<n>` / `/notes delete id:<n>` - Clear or delete a note
   - `/notes clear-completed` - Delete all cleared notes
 - `/accountability invite|partners|remove|config|status` - Manage accountability partners and conditions
@@ -346,7 +346,7 @@ AI replies may span multiple lines or short paragraphs when useful. Exclamation 
 **Notes:**
 
 - The bot reads `README.md` from the project root (cached by file modification time) and includes it in the AI system prompt so it can answer questions about its own features and setup.
-- **AI task tools:** the chatbot can call tools for `add_fleeting_note`, `list_fleeting_notes`, `get_focus_progress`, `get_today_calendar_tasks`, `add_habit`, `list_habits`, and `complete_habit`. Tools always operate on the requesting user's data and are limited to safe, user-scoped actions.
+- **AI task tools:** the chatbot can call tools for `add_fleeting_note`, `list_fleeting_notes` (with optional date range), `clear_fleeting_notes` (clear active notes from/after or up to a date), `update_fleeting_note`, `get_productivity_insights` (most productive time of day, weekday patterns, trends, breaks, top tasks), `get_focus_progress`, `get_today_calendar_tasks`, `add_habit`, `list_habits`, and `complete_habit`. Tools always operate on the requesting user's data and are limited to safe, user-scoped actions.
 - Admins can edit `config.json` through `/config show` and `/config ai` without manually editing the file.
 - Chat history is read on demand from Discord — it is not stored in the database or sent anywhere except the OpenRouter request.
 - Only messages in the current channel/thread are read; the bot also filters out other bots' messages.
@@ -356,10 +356,9 @@ AI replies may span multiple lines or short paragraphs when useful. Exclamation 
 
 Fleeting notes are personal notes stored in SQLite and managed with `/notes`.
 
-- `/notes add` accepts optional `reminder` and `update` dates in your timezone. Supported formats include `in 2h`, `30m`, `tomorrow 09:00`, `2026-01-02 18:30`, `18:30`, and ISO timestamps.
-- **Reminder notifications** are sent as a private DM ping only (no buttons).
-- **Update notifications** are sent as a private DM with a note embed and buttons to **Clear** the note or delay the update check-in by **1 hour, 1 day, 3 days, or 1 week**.
-- `/notes list` posts a visible compiled list of your active notes in the channel, sorted by priority, with each note's reminder and update dates.
+- `/notes add` accepts an optional `reminder` date in your timezone. Supported formats include `in 2h`, `30m`, `tomorrow 09:00`, `2026-01-02 18:30`, `18:30`, and ISO timestamps.
+- **Reminders** are sent as a private DM with a note embed and buttons to **Clear** the note or delay the reminder by **1 hour, 1 day, 3 days, or 1 week**.
+- `/notes list` posts a visible compiled list of your active notes in the channel, sorted by priority, with each note's reminder date.
 - Notes are personal; note IDs are shown in `/notes list` and can be passed to `/notes edit`, `/notes complete`, or `/notes delete`.
 
 ### Custom Habit Tracker
@@ -453,7 +452,7 @@ The bot uses SQLite (`database.sqlite` by default) with the following tables:
 - **habit_settings** — Per-user early/late submission times
 - **user_tokens** — Token balance per user and guild
 - **token_spending** — Token expenditure history
-- **fleeting_notes** — Personal notes, priority, status, reminder/update timestamps
+- **fleeting_notes** — Personal notes, priority, status, and reminder timestamp
 - **accountability_settings** — Per-user accountability thresholds, toggles, and lockdown window
 - **accountability_links** — Pending/accepted mutual accountability partner links
 - **accountability_alerts** — Deduplication log for accountability notifications
