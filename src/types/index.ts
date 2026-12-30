@@ -71,10 +71,6 @@ export interface NotionCalendarConfig {
 export interface GuildConfig {
   voiceChannelId?: string;
   logChannelId?: string;
-  calendarJustificationsEnabled?: boolean;
-  voiceReminderEnabled?: boolean;
-  productivityReviewEnabled?: boolean;
-  selfRegulationEnabled?: boolean;
   googleCalendar?: {
     [key: string]: CalendarConfig;
   };

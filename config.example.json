@@ -16,10 +16,6 @@
     "EXAMPLE_GUILD_ID": {
       "voiceChannelId": "VOICE_CHANNEL_ID",
       "logChannelId": "LOG_CHANNEL_ID",
-      "voiceReminderEnabled": true,
-      "calendarJustificationsEnabled": true,
-      "productivityReviewEnabled": true,
-      "selfRegulationEnabled": true,
       "googleCalendar": {
         "user1": {
           "calendarId": "user1_calendar_id@group.calendar.google.com",

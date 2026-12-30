@@ -10,7 +10,7 @@ import { dbGet } from '../database/helpers';
 import { buildDailySummaryMessage } from '../services/summaryService';
 import { loadConfig, saveConfig } from '../utils/config';
 import { setErrorLoggerAdmin } from '../utils/errorLogger';
-import { FEATURE_FLAGS, getGuildFeatureFlags } from '../utils/featureFlags';
+import { FEATURE_FLAGS, getUserFeatureFlags } from '../utils/featureFlags';
 
 export const data = new SlashCommandBuilder()
   .setName('config')
@@ -110,16 +110,14 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         )
         .setTimestamp();
 
-      if (interaction.guildId) {
-        const flags = getGuildFeatureFlags(interaction.guildId);
-        embed.addFields({
-          name: 'This server',
-          value: FEATURE_FLAGS.map(
-            flag => `${flag.label}: ${flags[flag.name] ? 'enabled' : 'disabled'}`
-          ).join('\n'),
-          inline: false,
-        });
-      }
+      const flags = await getUserFeatureFlags(interaction.user.id);
+      embed.addFields({
+        name: 'Your feature flags',
+        value: FEATURE_FLAGS.map(
+          flag => `${flag.label}: ${flags[flag.name] ? 'enabled' : 'disabled'}`
+        ).join('\n'),
+        inline: false,
+      });
 
       await interaction.editReply({ embeds: [embed] });
       return;

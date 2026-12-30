@@ -71,6 +71,17 @@ function createTables(): void {
       )
     `);
 
+    // Per-user feature flags (all disabled by default; users opt in)
+    db.run(`
+      CREATE TABLE IF NOT EXISTS user_feature_flags (
+        user_id TEXT NOT NULL,
+        feature TEXT NOT NULL,
+        enabled BOOLEAN NOT NULL DEFAULT 0,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, feature)
+      )
+    `);
+
     // User stats cache table
     db.run(`
       CREATE TABLE IF NOT EXISTS user_stats (

@@ -302,7 +302,7 @@ async function checkSelfRegulationPrompts(client: Client): Promise<void> {
         const guildId = prompt.guild_id as string;
         const planDate = String(prompt.week_start);
         if (!userId || !guildId) continue;
-        if (!isFeatureEnabled(guildId, 'selfRegulationEnabled')) continue;
+        if (!(await isFeatureEnabled(userId, 'selfRegulationEnabled'))) continue;
 
         const plan = await getWeeklyPlan(userId, guildId, planDate);
         if (isPlanComplete(plan)) {

@@ -231,7 +231,7 @@ async function sendJustificationRequest(
   changes: Array<{ eventId: string; eventTitle: string; changeType: string; oldValue: string; newValue: string }>
 ): Promise<void> {
   try {
-    if (!isFeatureEnabled(guildId, 'calendarJustificationsEnabled')) {
+    if (!(await isFeatureEnabled(userId, 'calendarJustificationsEnabled'))) {
       console.log(`⏭️ Skipped justification request for ${userId} in guild ${guildId} because calendar justifications are disabled.`);
       return;
     }
@@ -412,7 +412,7 @@ function scheduleReminder(
   // Only schedule if in the future
   if (delay > 0) {
     const timeout = setTimeout(async () => {
-      if (!isFeatureEnabled(guildId, 'voiceReminderEnabled')) {
+      if (!(await isFeatureEnabled(userId, 'voiceReminderEnabled'))) {
         console.log(`⏭️ Skipped reminder for ${userId} - voice reminder disabled.`);
         activeReminders.delete(reminderKey);
         return;
@@ -496,7 +496,7 @@ async function checkCalendars(client: Client): Promise<void> {
             }
             
             const changeGroupId = await logCalendarChanges(guildId, calendarConfig.userId, changes);
-            if (isFeatureEnabled(guildId, 'calendarJustificationsEnabled')) {
+            if (await isFeatureEnabled(calendarConfig.userId, 'calendarJustificationsEnabled')) {
               await sendJustificationRequest(client, guildId, calendarConfig.userId, changeGroupId, changes);
             } else {
               console.log(`⏭️ Skipped justification request for ${calendarConfig.userId} because calendar justifications are disabled.`);

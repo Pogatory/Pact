@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 3.4.0
+**Version:** 3.5.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -23,7 +23,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 📈 **Weekly Productivity Reviews**: Once per week (not daily), delivered in the same place as the daily summary, classifies productivity as improved / relatively unchanged / declined using configurable percentage or standard-deviation thresholds, with a graph for improvements
 - 📝 **Weekly STOP / START / CONTINUE**: Included directly in the weekly productivity review with a button + form; requires at least one item per section, pings the next day if missing, and feeds back into the next review
 - ⚙️ **Config Command**: `/config` lets admins view and edit `config.json` AI, reminder, and session-policy settings in Discord
-- 🚩 **Feature Flags Command**: `/feature-flags` lists and toggles server features (voice reminders, justifications, weekly productivity reviews, self-regulation)
+- 🚩 **Feature Flags Command**: `/feature-flags` lists and toggles **personal** features (voice reminders, justifications, weekly productivity reviews, self-regulation). Everything is **disabled by default**; each user opts in.
 - 🤝 **Accountability Partners**: Mutual partner links approved in DMs, with configurable completion-rate, not-started, and habit-missed alerts
 - 🔒 **Lockdown Mode**: Emergency productivity mode with stricter accountability thresholds for a set duration
 - 🧑‍💼 **Server Info**: `/server-info` reports server details and the bot's permissions
@@ -32,7 +32,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🌐 **Per-User Timezones**: IANA timezone support for summaries, daily stats, habit cutoffs, calendar days, and `/session modify`
 - 🗄️ **Database Logging**: SQLite database for sessions, breaks, reminders, calendar changes, habits, and settings
 - 🤖 **AI Chatbot**: Ping the bot in any channel or thread and it replies using recent chat context and image attachments via OpenRouter; tools cover notes, productivity insights, daily summaries, progress, habits, accountability status, calendar tasks, and clearing focus session data
-- 🔐 **Admin Tools**: Server setup, calendar/Notion management, feature flags, graceful shutdown, and centralized error logging
+- 🔐 **Admin Tools**: Server setup, calendar/Notion management, graceful shutdown, and centralized error logging
 
 > **Removed features:** The token/gacha system and daily `/habits submit` tracker were removed; the custom habit tracker is the active habit system. Their code is preserved in [`archive/`](archive/README.md) for future reuse.
 
@@ -88,7 +88,7 @@ Habit ID options support Discord autocomplete search (`#id • name`). Late comp
   - `/notion connect database_id:<id-or-url> [label] [date_property] [title_property]`
   - `/notion disconnect [label]`
   - `/notion list`
-- `/feature-flags [feature:<name>] [enabled:<true|false>]` - List or toggle server features: voice reminder, task change justifications, weekly productivity review, and STOP/START/CONTINUE self-regulation
+- `/feature-flags [feature:<name>] [enabled:<true|false>]` - List or toggle **your own** features (works in servers and DMs): voice reminder, task change justifications, weekly productivity review, and STOP/START/CONTINUE self-regulation
 - `/config show|ai|reminder|session-policy|admin|debug-summary|shutdown` - View/edit bot configuration
 - `/server-info` - Show server information and the bot's permissions in the current channel
 - `/help` - Show a categorized list of commands and features
@@ -207,7 +207,7 @@ Once every 7 days at the user's summary time (or 20:00 local), the bot compares 
 - The weekly review contains a **Set STOP / START / CONTINUE** button that opens a form pre-filled with the previous plan
 - Each of STOP, START, and CONTINUE requires at least one element; incomplete submissions are rejected
 - If no plan is submitted by the next day, the bot pings the user in the same place as the daily summary, with the same button
-- Toggleable with `/feature-flags feature:STOP/START/CONTINUE`
+- Off by default; enable it for yourself with `/feature-flags feature:STOP/START/CONTINUE enabled:true`
 - No separate `/weekly` command is needed
 
 ### Accountability & Lockdown
@@ -259,6 +259,24 @@ The bot auto-detects the title and date properties (override with `date_property
   - Daily summaries, personal reminders, and session log channels can be configured to a thread via `/settings channel`, `/settings summary channel`, or `/setup log_channel`; leaving the channel option empty uses the current channel/thread (run the command inside the thread).
   - `/session` commands work in threads, but the **focus voice channel** must be a voice channel — Discord threads are text-only, so a voice channel cannot be a thread.
 
+### Feature Flags (Per User)
+
+All optional features are **off by default**. Each user chooses what to enable; the flags follow the user across servers and are not server-wide. Check your current flags with `/feature-flags`, then enable only what you want:
+
+```text
+/feature-flags feature:Voice reminder enabled:true
+/feature-flags feature:Task change justifications enabled:true
+/feature-flags feature:Weekly productivity review enabled:true
+/feature-flags feature:STOP/START/CONTINUE enabled:true
+```
+
+- **Voice reminder** — ping when a calendar/Notion task starts and you are not in the focus channel
+- **Task change justifications** — ask you to explain same-day calendar changes with `/justify`
+- **Weekly productivity review** — improved/unchanged/declined weekly report with STOP / START / CONTINUE
+- **STOP/START/CONTINUE** — show the self-regulation section/button in weekly reviews and ping you the next day if it is missing
+
+Disable any feature with `enabled:false`. The flags are stored per Discord user in `user_feature_flags`; old server-wide flag entries in `config.json` are ignored.
+
 ### Environment Variables
 
 | Variable | Required | Description |
@@ -290,10 +308,6 @@ The bot auto-detects the title and date properties (override with `date_property
     "GUILD_ID": {
       "voiceChannelId": "VOICE_CHANNEL_ID",
       "logChannelId": "LOG_CHANNEL_ID",
-      "voiceReminderEnabled": true,
-      "calendarJustificationsEnabled": true,
-      "productivityReviewEnabled": true,
-      "selfRegulationEnabled": true,
       "googleCalendar": {
         "default": { "calendarId": "calendar@group.calendar.google.com", "userId": "DISCORD_USER_ID" }
       },
@@ -307,7 +321,7 @@ The bot auto-detects the title and date properties (override with `date_property
 
 ## Database Schema
 
-SQLite tables include: `sessions`, `breaks`, `reminders`, `user_stats`, `user_settings` (summary time/channel, timezone, `last_productivity_review_date`, productivity threshold mode/percent/stdev multiplier), `calendar_changes`, `fleeting_notes`, `accountability_settings`, `accountability_links`, `accountability_alerts`, `habit_system_settings`, `habit_definitions`, `habit_completions`, `weekly_self_regulation`, and `self_regulation_prompts`.
+SQLite tables include: `sessions`, `breaks`, `reminders`, `user_stats`, `user_settings` (summary time/channel, timezone, `last_productivity_review_date`, productivity threshold mode/percent/stdev multiplier), `calendar_changes`, `fleeting_notes`, `accountability_settings`, `accountability_links`, `accountability_alerts`, `habit_system_settings`, `habit_definitions`, `habit_completions`, `weekly_self_regulation`, `self_regulation_prompts`, and `user_feature_flags`.
 
 Legacy token/gacha/submission tables are no longer created by new installs; existing databases may still contain them. Their schema is archived in [`archive/db/legacy_habit_tables.sql`](archive/db/legacy_habit_tables.sql).
 

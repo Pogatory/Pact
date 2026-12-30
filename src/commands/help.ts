@@ -49,7 +49,7 @@ const SECTIONS: Array<{ name: string; value: string }> = [
       '`/calendar add|remove|list|auth` — Google Calendar management',
       '`/notion connect|disconnect|list` — read-only Notion calendar task source',
       '`/config show|ai|reminder|session-policy|admin` — bot configuration (Admin)',
-      '`/feature-flags [feature] [enabled]` — list or toggle server features (Admin)',
+      '`/feature-flags [feature] [enabled]` — list or toggle your personal features (off by default)',
       '`/config debug-summary [user]` — test daily summary (Admin)',
       '`/config shutdown` — gracefully stop the bot (Admin)',
       '`/server-info` — server information and bot permissions',

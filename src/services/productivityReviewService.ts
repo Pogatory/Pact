@@ -80,7 +80,7 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
     for (const settings of users) {
       try {
         const guildId = settings.guild_id as string;
-        if (!guildId || !isFeatureEnabled(guildId, 'productivityReviewEnabled')) continue;
+        if (!guildId || !(await isFeatureEnabled(settings.user_id, 'productivityReviewEnabled'))) continue;
 
         const timezone = resolveTimeZone(settings.timezone);
         const todayKey = getDateKeyInTimeZone(now, timezone);
@@ -132,7 +132,7 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
               ? 'declined'
               : 'unchanged';
 
-        const selfRegEnabled = isFeatureEnabled(guildId, 'selfRegulationEnabled');
+        const selfRegEnabled = await isFeatureEnabled(settings.user_id, 'selfRegulationEnabled');
         let selfRegulationField: { name: string; value: string; inline: boolean } | null = null;
         let components: any[] = [];
         if (selfRegEnabled) {
