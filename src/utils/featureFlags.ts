@@ -5,7 +5,8 @@ export type FeatureFlagName =
   | 'voiceReminderEnabled'
   | 'calendarJustificationsEnabled'
   | 'productivityReviewEnabled'
-  | 'selfRegulationEnabled';
+  | 'selfRegulationEnabled'
+  | 'habitTrackingEnabled';
 
 export type FeatureFlagState = Record<FeatureFlagName, boolean>;
 
@@ -37,6 +38,12 @@ export const FEATURE_FLAGS: Array<{
     name: 'selfRegulationEnabled',
     label: 'STOP/START/CONTINUE',
     description: 'Weekly self-regulation plans, next-day pings, and review feedback.',
+    defaultValue: false,
+  },
+  {
+    name: 'habitTrackingEnabled',
+    label: 'Habit tracker',
+    description: 'Custom habits with deadlines, streaks, and optional proof.',
     defaultValue: false,
   },
 ];

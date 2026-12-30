@@ -1,20 +1,17 @@
 import {
+  ChannelType,
   ChatInputCommandInteraction,
-  EmbedBuilder,
   PermissionFlagsBits,
   SlashCommandBuilder,
-  TextChannel,
 } from 'discord.js';
-import { getDb } from '../database/db';
-import { dbGet } from '../database/helpers';
-import { buildDailySummaryMessage } from '../services/summaryService';
-import { loadConfig, saveConfig } from '../utils/config';
-import { setErrorLoggerAdmin } from '../utils/errorLogger';
-import { FEATURE_FLAGS, getUserFeatureFlags } from '../utils/featureFlags';
+import { execute as executeConfig } from '../services/configView';
+import { execute as executeSetup } from '../services/setupView';
+import { execute as executeCalendar } from '../services/calendarView';
+import { logError } from '../utils/errorLogger';
 
 export const data = new SlashCommandBuilder()
   .setName('config')
-  .setDescription('View or edit bot configuration (Admin only)')
+  .setDescription('View or edit bot configuration, setup, and calendar (Admin only)')
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
   .addSubcommand(sub => sub.setName('show').setDescription('Show current configuration'))
   .addSubcommand(sub =>
@@ -48,13 +45,6 @@ export const data = new SlashCommandBuilder()
   )
   .addSubcommand(sub =>
     sub
-      .setName('session-policy')
-      .setDescription('Edit valid focus session duration limits')
-      .addIntegerOption(opt => opt.setName('min_minutes').setDescription('Minimum valid session minutes').setRequired(false).setMinValue(0).setMaxValue(1440))
-      .addIntegerOption(opt => opt.setName('max_minutes').setDescription('Maximum valid session minutes (> min)').setRequired(false).setMinValue(1).setMaxValue(2880))
-  )
-  .addSubcommand(sub =>
-    sub
       .setName('admin')
       .setDescription('Set the Discord user ID that receives error-log DMs')
       .addUserOption(opt => opt.setName('user').setDescription('Admin user').setRequired(true))
@@ -67,252 +57,83 @@ export const data = new SlashCommandBuilder()
         opt.setName('user').setDescription('User to generate summary for (leave empty for yourself)').setRequired(false)
       )
   )
+  .addSubcommand(sub => sub.setName('shutdown').setDescription('Gracefully shut down the bot'))
   .addSubcommand(sub =>
-    sub.setName('shutdown').setDescription('Gracefully shut down the bot')
-  );
+    sub
+      .setName('setup')
+      .setDescription('Configure the focus voice channel and session log channel')
+      .addChannelOption(option =>
+        option
+          .setName('voice_channel')
+          .setDescription('The voice channel to monitor for focus sessions')
+          .addChannelTypes(ChannelType.GuildVoice)
+          .setRequired(true)
+      )
+      .addChannelOption(option =>
+        option
+          .setName('log_channel')
+          .setDescription('Text channel or thread for session logs (leave empty to use current channel/thread)')
+          .addChannelTypes(
+            ChannelType.GuildText,
+            ChannelType.GuildAnnouncement,
+            ChannelType.AnnouncementThread,
+            ChannelType.PublicThread,
+            ChannelType.PrivateThread
+          )
+          .setRequired(false)
+      )
+  )
+  .addSubcommand(sub =>
+    sub
+      .setName('calendar-add')
+      .setDescription('Link a Google Calendar to a Discord user')
+      .addStringOption(option =>
+        option.setName('calendar_id').setDescription('Google Calendar ID (e.g., example@group.calendar.google.com)').setRequired(true)
+      )
+      .addUserOption(option =>
+        option.setName('user').setDescription('Discord user to link this calendar to').setRequired(true)
+      )
+      .addStringOption(option =>
+        option.setName('label').setDescription('Label for this calendar (e.g., "work", "personal")').setRequired(false)
+      )
+  )
+  .addSubcommand(sub =>
+    sub
+      .setName('calendar-remove')
+      .setDescription('Unlink a calendar from a user')
+      .addUserOption(option =>
+        option.setName('user').setDescription('Discord user to unlink calendar from').setRequired(true)
+      )
+      .addStringOption(option =>
+        option.setName('label').setDescription('Calendar label to remove').setRequired(true)
+      )
+  )
+  .addSubcommand(sub => sub.setName('calendar-list').setDescription('List all configured calendars for this server'))
+  .addSubcommand(sub => sub.setName('calendar-auth').setDescription('Get Google Calendar authorization URL'));
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
-    await interaction.deferReply({ ephemeral: true });
     const sub = interaction.options.getSubcommand();
-    const config = loadConfig();
-
-    if (sub === 'show') {
-      const ai = config.ai;
-      const embed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle('Pact Configuration')
-        .addFields(
-          {
-            name: 'AI Chatbot',
-            value: ai
-              ? [
-                  `Enabled: ${ai.enabled ? 'true' : 'false'}`,
-                  `Model: ${ai.model}`,
-                  `Decision model: ${ai.decisionModel}`,
-                  `History limit: ${ai.historyLimit}`,
-                  `Follow-up messages: ${ai.followUpMessages}`,
-                  `Reasoning: ${ai.reasoning}`,
-                  `Max tokens: ${ai.maxTokens}`,
-                ].join('\n')
-              : 'not configured',
-            inline: false,
-          },
-          {
-            name: 'Reminders & sessions',
-            value: [
-              `Reminder delay: ${config.reminderDelayMinutes} minute(s)`,
-              `Session policy: ${config.sessionPolicy?.minMinutes ?? 10}-${config.sessionPolicy?.maxMinutes ?? 300} minute(s)`,
-              `Admin user ID: ${config.adminUserId ?? 'not set'}`,
-            ].join('\n'),
-            inline: false,
-          }
-        )
-        .setTimestamp();
-
-      const flags = await getUserFeatureFlags(interaction.user.id);
-      embed.addFields({
-        name: 'Your feature flags',
-        value: FEATURE_FLAGS.map(
-          flag => `${flag.label}: ${flags[flag.name] ? 'enabled' : 'disabled'}`
-        ).join('\n'),
-        inline: false,
-      });
-
-      await interaction.editReply({ embeds: [embed] });
-      return;
+    if (sub === 'setup') {
+      await executeSetup(interaction);
+    } else if (sub === 'calendar-add') {
+      await executeCalendar(interaction, 'add');
+    } else if (sub === 'calendar-remove') {
+      await executeCalendar(interaction, 'remove');
+    } else if (sub === 'calendar-list') {
+      await executeCalendar(interaction, 'list');
+    } else if (sub === 'calendar-auth') {
+      await executeCalendar(interaction, 'auth');
+    } else {
+      await executeConfig(interaction, sub);
     }
-
-    if (sub === 'ai') {
-      if (!config.ai) {
-        await interaction.editReply({ content: 'AI configuration is missing from config.json.' });
-        return;
-      }
-      const enabled = interaction.options.getBoolean('enabled');
-      const model = interaction.options.getString('model');
-      const decisionModel = interaction.options.getString('decision_model');
-      const historyLimit = interaction.options.getInteger('history_limit');
-      const followUpMessages = interaction.options.getInteger('follow_up_messages');
-      const reasoning = interaction.options.getString('reasoning');
-      const maxTokens = interaction.options.getInteger('max_tokens');
-
-      if (
-        enabled === null &&
-        model === null &&
-        decisionModel === null &&
-        historyLimit === null &&
-        followUpMessages === null &&
-        reasoning === null &&
-        maxTokens === null
-      ) {
-        await interaction.editReply({ content: 'No AI settings were provided.' });
-        return;
-      }
-
-      if (enabled !== null) config.ai.enabled = enabled;
-      if (model !== null && model.trim()) config.ai.model = model.trim();
-      if (decisionModel !== null && decisionModel.trim()) config.ai.decisionModel = decisionModel.trim();
-      if (historyLimit !== null) config.ai.historyLimit = historyLimit;
-      if (followUpMessages !== null) config.ai.followUpMessages = followUpMessages;
-      if (reasoning !== null) config.ai.reasoning = reasoning as any;
-      if (maxTokens !== null) config.ai.maxTokens = maxTokens;
-
-      saveConfig(config);
-      await interaction.editReply({
-        content:
-          `AI configuration updated.\n` +
-          `Enabled: ${config.ai.enabled}\n` +
-          `Model: ${config.ai.model}\n` +
-          `Decision model: ${config.ai.decisionModel}\n` +
-          `History limit: ${config.ai.historyLimit}\n` +
-          `Follow-up messages: ${config.ai.followUpMessages}\n` +
-          `Reasoning: ${config.ai.reasoning}\n` +
-          `Max tokens: ${config.ai.maxTokens}`,
-      });
-      return;
-    }
-
-    if (sub === 'reminder') {
-      const delay = interaction.options.getInteger('delay_minutes', true);
-      config.reminderDelayMinutes = delay;
-      saveConfig(config);
-      await interaction.editReply({ content: `Reminder delay updated to ${delay} minute(s).` });
-      return;
-    }
-
-    if (sub === 'session-policy') {
-      const min = interaction.options.getInteger('min_minutes');
-      const max = interaction.options.getInteger('max_minutes');
-      if (min === null && max === null) {
-        await interaction.editReply({ content: 'No session policy values were provided.' });
-        return;
-      }
-      const policy = config.sessionPolicy ?? { minMinutes: 10, maxMinutes: 300 };
-      const nextMin = min !== null ? min : policy.minMinutes ?? 10;
-      const nextMax = max !== null ? max : policy.maxMinutes ?? 300;
-      if (nextMin >= nextMax) {
-        await interaction.editReply({ content: 'Max minutes must be greater than min minutes.' });
-        return;
-      }
-      config.sessionPolicy = { minMinutes: nextMin, maxMinutes: nextMax };
-      saveConfig(config);
-      await interaction.editReply({
-        content: `Session policy updated: ${nextMin}-${nextMax} minute(s).`,
-      });
-      return;
-    }
-
-    if (sub === 'admin') {
-      const user = interaction.options.getUser('user', true);
-      config.adminUserId = user.id;
-      saveConfig(config);
-      setErrorLoggerAdmin(user.id);
-      await interaction.editReply({ content: `Error-log admin user set to <@${user.id}>.` });
-      return;
-    }
-
-    if (sub === 'debug-summary') {
-      if (!interaction.guildId) {
-        await interaction.editReply({ content: '❌ This subcommand can only be used in a server.' });
-        return;
-      }
-      await handleDebugSummary(interaction, interaction.guildId);
-      return;
-    }
-
-    if (sub === 'shutdown') {
-      await interaction.editReply({ content: '🛑 Shutting down bot... Goodbye! 👋' });
-      console.log(`🛑 Shutdown command issued by ${interaction.user.tag}`);
-      setTimeout(() => process.exit(0), 1000);
-      return;
-    }
-
-    await interaction.editReply({ content: 'Unknown subcommand.' });
   } catch (error) {
     console.error('Error in /config command:', error);
-    if (interaction.deferred || interaction.replied) {
+    await logError(error instanceof Error ? error : new Error(String(error)), 'Config Command', false);
+    if (interaction.replied || interaction.deferred) {
       await interaction.editReply({ content: 'An error occurred while handling configuration.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: 'An error occurred while handling configuration.', ephemeral: true });
+      await interaction.reply({ content: 'An error occurred while handling configuration.', ephemeral: true }).catch(() => undefined);
     }
   }
-}
-
-async function handleDebugSummary(
-  interaction: ChatInputCommandInteraction,
-  guildId: string
-): Promise<void> {
-  const targetUser = interaction.options.getUser('user') || interaction.user;
-  const userId = targetUser.id;
-  const db = getDb();
-  const userSettings = await dbGet<any>(
-    db,
-    'SELECT * FROM user_settings WHERE user_id = ?',
-    [userId]
-  );
-
-  const settings = {
-    ...(userSettings ?? {}),
-    user_id: userId,
-    guild_id: guildId,
-    timezone: userSettings?.timezone ?? 'UTC',
-    dm_summary_enabled: userSettings?.dm_summary_enabled ?? 0,
-  };
-
-  const message = await buildDailySummaryMessage(settings, { debug: true });
-  const debugContent = `<@${userId}> (Debug summary requested by <@${interaction.user.id}>)`;
-  const dmEnabled = Boolean(
-    Number(userSettings?.dm_summary_enabled) || userSettings?.dm_summary_enabled === true
-  );
-  const summaryChannelId = userSettings?.personal_channel_id || userSettings?.daily_summary_channel_id;
-
-  if (dmEnabled) {
-    try {
-      const user = await interaction.client.users.fetch(userId);
-      await user.send({ content: debugContent, embeds: message.embeds, files: message.files });
-      await interaction.editReply({ content: `✅ Debug summary sent via DM for <@${userId}>` });
-      console.log(`🐛 Debug summary sent via DM for ${userId} by ${interaction.user.id}`);
-      return;
-    } catch (dmError) {
-      console.error(`Failed to DM debug summary to ${userId}:`, dmError);
-      if (!summaryChannelId) {
-        await interaction.editReply({
-          content: `❌ Could not DM <@${userId}>. They may have DMs disabled.`,
-        });
-        return;
-      }
-    }
-  }
-
-  if (!summaryChannelId) {
-    await interaction.editReply({
-      content: `Debug summary for <@${userId}> (no summary channel configured):`,
-      embeds: message.embeds,
-      files: message.files,
-    });
-    return;
-  }
-
-  const guild = interaction.guild;
-  if (!guild) {
-    await interaction.editReply({ content: '❌ Could not find the server.' });
-    return;
-  }
-
-  let channel: any = guild.channels.cache.get(summaryChannelId);
-  if (!channel) {
-    channel = await guild.channels.fetch(summaryChannelId).catch(() => null);
-  }
-  if (!channel || !channel.isTextBased() || !('send' in channel)) {
-    await interaction.editReply({ content: '❌ Could not find the configured summary channel.' });
-    return;
-  }
-
-  await (channel as TextChannel).send({
-    content: debugContent,
-    embeds: message.embeds,
-    files: message.files,
-  });
-  await interaction.editReply({ content: `✅ Debug summary sent to <#${channel.id}> for <@${userId}>` });
-  console.log(`🐛 Debug summary sent for ${userId} by ${interaction.user.id}`);
 }

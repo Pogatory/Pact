@@ -220,12 +220,10 @@ async function schedule2HourBreakReminder(
         );
         if (recentBreak) return;
 
-        const guildConfig = loadConfig().guilds[guildId];
-        if (!guildConfig?.logChannelId) return;
-        const logChannel = await getTextChannel(client, guildId, guildConfig.logChannelId);
-        if (!logChannel) return;
-
-        await logChannel.send(
+        await sendSessionReminder(
+          client,
+          guildId,
+          userId,
           `☕ <@${userId}> You've been focusing for 2 hours! Consider taking a break to maintain your productivity. 🌟`
         );
 
@@ -242,6 +240,47 @@ async function schedule2HourBreakReminder(
   }
 }
 
+async function sendSessionReminder(
+  client: Client,
+  guildId: string,
+  userId: string,
+  message: string
+): Promise<boolean> {
+  try {
+    const userSettings = await dbGet<any>(
+      getDb(),
+      'SELECT personal_channel_id, daily_summary_channel_id, dm_summary_enabled FROM user_settings WHERE user_id = ?',
+      [userId]
+    );
+    if (Number(userSettings?.dm_summary_enabled)) {
+      try {
+        const user = await client.users.fetch(userId);
+        await user.send(message);
+        return true;
+      } catch (dmError) {
+        console.warn(`Failed to DM session reminder to ${userId}:`, dmError);
+      }
+    }
+    const channelId = userSettings?.personal_channel_id || userSettings?.daily_summary_channel_id;
+    if (channelId) {
+      const channel = await getTextChannel(client, guildId, channelId);
+      if (channel) {
+        await channel.send(message);
+        return true;
+      }
+    }
+    const logChannelId = loadConfig().guilds[guildId]?.logChannelId;
+    if (!logChannelId) return false;
+    const logChannel = await getTextChannel(client, guildId, logChannelId);
+    if (!logChannel) return false;
+    await logChannel.send(message);
+    return true;
+  } catch (error) {
+    console.error('Error sending session reminder:', error);
+    return false;
+  }
+}
+
 /**
  * Check if all today's tasks are completed and send completion message
  */
@@ -252,15 +291,6 @@ async function checkAllTasksCompleted(
 ): Promise<void> {
   try {
     const db = getDb();
-    const userSettings = await dbGet<any>(
-      db,
-      'SELECT personal_channel_id FROM user_settings WHERE user_id = ?',
-      [userId]
-    );
-    if (!userSettings?.personal_channel_id) {
-      console.log(`No personal channel set for user ${userId}`);
-      return;
-    }
 
     const timezone = await getUserTimeZone(userId, guildId);
     const now = new Date();
@@ -294,15 +324,13 @@ async function checkAllTasksCompleted(
       return;
     }
 
-    const personalChannel = await getTextChannel(client, guildId, userSettings.personal_channel_id);
-    if (!personalChannel) return;
-
     const currentHour = getTimeZoneParts(now, timezone).hour;
     const message = currentHour < 17
       ? `🎉 <@${userId}> Congratulations! You've completed all your tasks for today. You're free for the rest of the day! 🌟`
       : `✅ <@${userId}> Great job! You've completed all your tasks for today. 👏`;
 
-    await personalChannel.send(message);
+    const sent = await sendSessionReminder(client, guildId, userId, message);
+    if (!sent) return;
     allTasksNotified.add(notifyKey);
     console.log(`📣 Sent all-tasks-completed message to ${userId} (${currentHour < 17 ? 'before' : 'after'} 5pm ${timezone})`);
   } catch (error) {
@@ -798,9 +826,6 @@ export function scheduleBreakEnd(
       const guild = client.guilds.cache.get(guildId);
       if (!guild) return;
 
-      const logChannel = await getTextChannel(client, guildId, guildConfig.logChannelId);
-      if (!logChannel) return;
-
       let member = guild.members.cache.get(userId);
       if (!member) {
         try {
@@ -812,7 +837,7 @@ export function scheduleBreakEnd(
       const voiceChannel = member?.voice.channel;
 
       if (!voiceChannel || voiceChannel.id !== guildConfig.voiceChannelId) {
-        await logChannel.send(`⏰ <@${userId}> Your break time is up! Please return to the focus channel.`);
+        await sendSessionReminder(client, guildId, userId, `⏰ <@${userId}> Your break time is up! Please return to the focus channel.`);
       } else {
         await setBreakStatusField(client, guildId, userId, 'Not on break');
         // User stayed in (or returned to) the channel: close the open break row

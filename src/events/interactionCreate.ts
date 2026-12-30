@@ -10,7 +10,7 @@ import { handleBreakSelection, startBreak } from '../services/breakService';
 import { completeSession, cancelSessionTimeout } from '../services/sessionService';
 import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
-import { handleStatsPageButton } from '../commands/stats';
+import { handleStatsPageButton } from '../services/statsView';
 import { handleNoteButton } from '../services/noteService';
 import { handleAccountabilityButton } from '../services/accountabilityService';
 import { formatTimeInTimeZone, getUserTimeZone } from '../utils/timezone';

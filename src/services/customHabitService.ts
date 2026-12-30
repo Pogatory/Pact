@@ -8,6 +8,7 @@ import {
   getUserTimeZone,
 } from '../utils/timezone';
 import { evaluateCustomHabitCompletion } from './habitDecisionService';
+import { isFeatureEnabled, setFeatureEnabled } from '../utils/featureFlags';
 
 let habitSchedulerRunning = false;
 
@@ -38,14 +39,8 @@ export function parseHHMMToMinutes(value: string): number | null {
   return parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
 }
 
-export async function isHabitSystemEnabled(userId: string, guildId: string): Promise<boolean> {
-  const row = await dbGet<{ enabled: number }>(
-    getDb(),
-    'SELECT enabled FROM habit_system_settings WHERE user_id = ? AND guild_id = ?',
-    [userId, guildId]
-  );
-  if (!row) return true;
-  return Number(row.enabled) !== 0;
+export async function isHabitSystemEnabled(userId: string, _guildId?: string): Promise<boolean> {
+  return isFeatureEnabled(userId, 'habitTrackingEnabled');
 }
 
 export async function setHabitSystemEnabled(
@@ -54,15 +49,7 @@ export async function setHabitSystemEnabled(
   enabled: boolean
 ): Promise<void> {
   const db = getDb();
-  await dbRun(
-    db,
-    `INSERT INTO habit_system_settings (user_id, guild_id, enabled, updated_at)
-     VALUES (?, ?, ?, datetime('now'))
-     ON CONFLICT(user_id, guild_id) DO UPDATE SET
-       enabled = excluded.enabled,
-       updated_at = datetime('now')`,
-    [userId, guildId, enabled ? 1 : 0]
-  );
+  await setFeatureEnabled(userId, 'habitTrackingEnabled', enabled);
 
   if (enabled) {
     // Do not penalize days while the system was disabled.
@@ -254,7 +241,7 @@ export async function completeHabit(params: {
   const { userId, guildId, habitId, attachment } = params;
 
   if (!(await isHabitSystemEnabled(userId, guildId))) {
-    return { ok: false, message: 'The custom habit system is disabled. Enable it with `/habits toggle enabled:true`.' };
+    return { ok: false, message: 'The custom habit system is disabled. Enable it with `/settings flags feature:habitTrackingEnabled enabled:true`.' };
   }
 
   const habit = await dbGet<HabitRow>(
@@ -383,9 +370,9 @@ async function checkHabitMissedDays(): Promise<void> {
     const habits = await dbAll<HabitRow>(
       db,
       `SELECT hd.* FROM habit_definitions hd
-       LEFT JOIN habit_system_settings hs
-         ON hs.user_id = hd.user_id AND hs.guild_id = hd.guild_id
-       WHERE hd.active = 1 AND COALESCE(hs.enabled, 1) = 1`
+       JOIN user_feature_flags ff
+         ON ff.user_id = hd.user_id AND ff.feature = 'habitTrackingEnabled' AND ff.enabled = 1
+       WHERE hd.active = 1`
     );
 
     const dateCache = new Map<string, string>();

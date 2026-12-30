@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 3.5.0
+**Version:** 3.6.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -11,7 +11,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 📋 **Session Logging**: Dedicated log channel with real-time session tracking, buttons, and summaries
 - ✅ **Session Outcomes**: Mark sessions as finished (with optional proof image), stopped, or on break via slash commands or buttons
 - ⏰ **Smart Timeout System**: Pings users who leave without marking a session; auto-marks as timeout after 5 more minutes
-- 🔗 **Task Linking**: Auto-links a session to the current/upcoming task, or link manually with `/session task`
+- 🔗 **Task Linking**: Auto-links a session to the current/upcoming task, or link manually with `/link`
 - 📅 **Google Calendar Integration**: Read-only calendar access; schedules reminders and detects same-day task changes
 - 🗓️ **Notion Calendar Integration**: Connect a read-only Notion database per user; when connected, Notion replaces Google Calendar as the tracked task source
 - 💡 **Voice Reminders**: Pings users 3–4 minutes after a scheduled task start (configurable) if they are not in the focus voice channel
@@ -19,12 +19,12 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 📊 **Daily Focus Summaries**: Per-user daily summary in a personal channel or private DMs with completed, unfinished, and missed tasks plus calendar changes
 - 🗒️ **Fleeting Notes**: Personal notes with optional reminder dates; reminders are sent in DMs with clear/delay buttons; ID options support autocomplete/search
 - 🧑‍🤝‍🧑 **Server Names & Threads**: Uses server display names/nicknames with REST fallback, supports AI member lookup, and supports threads for summaries, notifications, AI chat, and session log channels
-- 🎯 **Custom Habit Tracker**: Toggleable per-user habit list with deadlines, streaks, optional proof-image verification, deterministic 5-minute grace, editing, and completion/removal by ID or name
+- 🎯 **Custom Habit Tracker**: Per-user feature flag (`habitTrackingEnabled`) habit list with deadlines, streaks, optional proof-image verification, deterministic 5-minute grace, editing, and completion/removal by ID or name
 - 📈 **Weekly Productivity Reviews**: Once per week (not daily), delivered in the same place as the daily summary, classifies productivity as improved / relatively unchanged / declined using configurable percentage or standard-deviation thresholds, with a graph for improvements
 - 📝 **Weekly STOP / START / CONTINUE**: Included directly in the weekly productivity review with a button + form; requires at least one item per section, pings the next day if missing, and feeds back into the next review
-- ⚙️ **Config Command**: `/config` lets admins view and edit `config.json` AI, reminder, and session-policy settings in Discord
-- 🚩 **Feature Flags Command**: `/feature-flags` lists and toggles **personal** features (voice reminders, justifications, weekly productivity reviews, self-regulation). Everything is **disabled by default**; each user opts in.
-- 🤝 **Accountability Partners**: Mutual partner links approved in DMs, with configurable completion-rate, not-started, and habit-missed alerts
+- ⚙️ **Config Command**: `/config` combines bot configuration, server setup, and Google Calendar management for admins
+- 🚩 **Feature Flags**: `/settings flags` lists and toggles **personal** features (habit tracker, voice reminders, justifications, weekly productivity reviews, self-regulation). Everything is **disabled by default**; each user opts in.
+- 🤝 **Accountability Partners**: Managed from `/status` with mutual partner links approved in DMs, configurable completion-rate, not-started, and habit-missed alerts
 - 🔒 **Lockdown Mode**: Emergency productivity mode with stricter accountability thresholds for a set duration
 - 🧑‍💼 **Server Info**: `/server-info` reports server details and the bot's permissions
 - ☕ **Flowmodoro Break System**: Short (20%) or long (60%) breaks based on focus time, plus custom durations and break-end pings
@@ -38,30 +38,46 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 
 ## Commands
 
+Pact keeps its command surface compact by grouping related actions:
+
 ### Focus Sessions
 
-- `/session finish [image]` - Mark your current session as completed, optionally attaching a proof screenshot
-- `/session stop [reason]` - Mark your current session as stopped (unfinished); the reason is saved on the session
-- `/session break` - Take a Flowmodoro break (short 20%, long 60%, or custom duration)
-- `/session task` - Link your current session to a task from today (Notion if connected, otherwise Google Calendar)
-- `/session upload image:<file>` - Add/replace a screenshot for your most recent completed session
-- `/session modify time:<HH:MM>` - Adjust the end time of your most recent completed session
-- `/progress [user]` - View today's task progress, completed/unfinished/missed tasks, and late status
-- `/stats [user] [days]` - View focus statistics, session history, and global daily stats (paginated)
+- `/finish [image]` - Mark your current session as completed, optionally attaching a proof screenshot
+- `/upload image:<file>` - Add/replace a screenshot for your most recent completed session
+- `/link` - Link your current session to a task from today (Notion if connected, otherwise Google Calendar)
+- `/justify reason:<text>` - Explain recent calendar task changes
+
+The old `/session stop`, `/session break`, and `/session modify` subcommands are archived in [`archive/commands/session.ts`](archive/commands/session.ts).
+
+### Status
+
+Everything status-related lives under one command:
+
+- `/status today [user]` - Today's task progress, completed/unfinished/missed tasks, and late status
+- `/status stats [user] [days]` - Focus statistics, session history, and global daily stats (paginated)
+- `/status partners` - Show accountability partners and pending requests
+- `/status invite user:<@user>` - Invite an accountability partner (via DM)
+- `/status remove user:<@user>` - Remove an accountability partner
+- `/status accountability [options]` - Configure accountability conditions
+- `/status accountability-status` - Show accountability settings, partners, and lockdown state
+- `/status lockdown action:<start|stop|status> [duration]` - Manage emergency lockdown mode
+- `/status server` - Show server information and the bot's permissions
 
 ### Habits & Weekly Self-Regulation
 
-- `/habits toggle enabled:<true|false>` - Enable or disable your custom habit tracker
 - `/habits add name:<text> [completion_time:<HH:MM>] [description:<text>]` - Add a habit with an optional deadline (5-minute grace)
 - `/habits edit id:<n> [name] [description] [completion_time:<HH:MM|none>]` - Edit a habit
 - `/habits list` - View habits, streaks, consecutive misses, and today's status
 - `/habits complete [id:<n>] [name:<text>] [proof:<image>]` - Complete a habit today; optional proof can be checked by the decision model
 - `/habits remove [id:<n>] [name:<text>]` - Remove a habit by ID or name
+
+The habit tracker is a per-user feature flag (`habitTrackingEnabled`), disabled by default. Enable it with `/settings flags feature:habitTrackingEnabled enabled:true`.
+
 Weekly productivity reviews include a **Set STOP / START / CONTINUE** button that opens a form. Each section needs at least one element (separate multiple items with commas, semicolons, or newlines); missing plans trigger a next-day ping in the same place as the daily summary. There is no separate `/weekly` command.
 
 Habit ID options support Discord autocomplete search (`#id • name`). Late completions use deterministic local time (deadline + 5 minutes). Missing a day subtracts 1 from the streak on the first failure; a second consecutive failure resets the streak to 0.
 
-### Notes, Accountability & Lockdown
+### Notes
 
 - `/notes add|list|edit|complete|delete|clear-completed` - Manage fleeting notes
   - `/notes add content:<text> [reminder:<time>] [priority:<low|medium|high>]` - Add a note with an optional reminder date (e.g. `in 2h`, `tomorrow 09:00`, `2026-01-02 18:30`)
@@ -69,28 +85,21 @@ Habit ID options support Discord autocomplete search (`#id • name`). Late comp
   - `/notes edit id:<n> [content] [reminder] [priority]` - Edit a note; use `none` to clear the reminder
   - `/notes complete id:<n>` / `/notes delete id:<n>` - Clear or delete a note (ID options support autocomplete/search by content)
   - `/notes clear-completed` - Delete all cleared notes
-- `/accountability invite|partners|remove|config|status` - Manage accountability partners and conditions
-- `/lockdown start duration:<e.g. 2h>|stop|status` - Toggle stricter emergency accountability for a set time
-- `/justify reason:<text>` - Explain recent calendar task changes
 
 ### Personal Settings
 
 - `/settings timezone [timezone:<IANA>] [reset:<true|false>]` - Show or set your timezone (defaults to UTC)
-- `/settings channel [channel:#channel-or-thread]` - Set the text channel **or thread** for personal reminders, summaries, and notifications (leave empty to use the current channel/thread)
+- `/settings channel [channel:#channel-or-thread]` - Set the text channel **or thread** for personal reminders, summaries, and notifications (leave empty to use the current channel/thread). Session reminders can also be delivered in DMs when summary DMs are enabled.
 - `/settings summary [time:<HH:MM>] [timezone:<IANA>] [dm:<true|false>] [channel:#channel-or-thread]` - Show or configure your daily summary time, delivery, and channel/thread
 - `/settings productivity [mode:<percent|stdev>] [percent:<n>] [stdev_multiplier:<n>]` - Configure weekly productivity thresholds (default ±10%)
+- `/settings flags [feature:<name>] [enabled:<true|false>]` - List or toggle your personal features (habit tracker, voice reminder, justifications, weekly productivity review, self-regulation)
+- `/settings notion-connect|notion-disconnect|notion-list` - Connect/list/remove a read-only Notion database as your task source
 
 ### Setup & Administration (Admin only)
 
-- `/setup voice_channel:#voice [log_channel:#channel-or-thread]` - Configure the focus voice channel and the session log channel/thread (log defaults to the current channel/thread; the focus channel itself must be a voice channel because threads cannot hold voice)
-- `/calendar add|remove|list|auth` - Manage Google Calendar integration
-- `/notion connect|disconnect|list` - Connect a read-only Notion database as a user's task source
-  - `/notion connect database_id:<id-or-url> [label] [date_property] [title_property]`
-  - `/notion disconnect [label]`
-  - `/notion list`
-- `/feature-flags [feature:<name>] [enabled:<true|false>]` - List or toggle **your own** features (works in servers and DMs): voice reminder, task change justifications, weekly productivity review, and STOP/START/CONTINUE self-regulation
-- `/config show|ai|reminder|session-policy|admin|debug-summary|shutdown` - View/edit bot configuration
-- `/server-info` - Show server information and the bot's permissions in the current channel
+- `/config show|ai|reminder|admin|debug-summary|shutdown` - View/edit bot configuration (session-policy is archived in `archive/commands/config.ts`)
+- `/config setup voice_channel:#voice [log_channel:#channel-or-thread]` - Configure the focus voice channel and session log channel/thread
+- `/config calendar-add|calendar-remove|calendar-list|calendar-auth` - Manage Google Calendar integration
 - `/help` - Show a categorized list of commands and features
 
 ## Installation
@@ -330,10 +339,8 @@ Legacy token/gacha/submission tables are no longer created by new installs; exis
 ```text
 src/
 ├── commands/
-│   ├── accountability.ts, calendar.ts, config.ts, feature-flags.ts,
-│   ├── habits.ts, help.ts, justify.ts, lockdown.ts, notes.ts,
-│   ├── notion.ts, progress.ts, server-info.ts, session.ts, settings.ts,
-│   ├── setup.ts, stats.ts
+│   ├── config.ts, finish.ts, habits.ts, help.ts, justify.ts, link.ts,
+│   ├── notes.ts, settings.ts, status.ts, upload.ts
 ├── events/                # interactionCreate, messageCreate, ready, voiceStateUpdate
 ├── database/              # db.ts, queries.ts, helpers.ts
 ├── services/
@@ -349,7 +356,7 @@ src/
 │                          # timezone, userNames
 ├── deploy-commands.ts
 └── index.ts
-archive/                   # Preserved token/gacha + daily habit submission code
+archive/                   # Preserved legacy commands (session stop/break/modify, session-policy, etc.)
 ```
 
 ## Development

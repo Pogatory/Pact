@@ -14,7 +14,6 @@ import {
   isHabitSystemEnabled,
   parseHHMMToMinutes,
   removeHabit,
-  setHabitSystemEnabled,
   updateHabit,
 } from '../services/customHabitService';
 import { getDateKeyInTimeZone, getUserTimeZone } from '../utils/timezone';
@@ -27,14 +26,6 @@ function isImageAttachment(attachment: { contentType?: string | null; name?: str
 export const data = new SlashCommandBuilder()
   .setName('habits')
   .setDescription('Your custom habit tracker with streaks, deadlines, and optional proof')
-  .addSubcommand(sub =>
-    sub
-      .setName('toggle')
-      .setDescription('Enable or disable your custom habit tracker')
-      .addBooleanOption(opt =>
-        opt.setName('enabled').setDescription('Enable or disable custom habit tracking').setRequired(true)
-      )
-  )
   .addSubcommand(sub =>
     sub
       .setName('add')
@@ -138,20 +129,10 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const userId = interaction.user.id;
     const guildId = interaction.guildId;
 
-    if (sub === 'toggle') {
-      const enabled = interaction.options.getBoolean('enabled', true);
-      await setHabitSystemEnabled(userId, guildId, enabled);
-      await interaction.reply({
-        content: `Custom habit tracker is now ${enabled ? 'enabled' : 'disabled'}.`,
-        ephemeral: true,
-      });
-      return;
-    }
-
     if (sub === 'add') {
       if (!(await isHabitSystemEnabled(userId, guildId))) {
         await interaction.reply({
-          content: 'Custom habit tracker is disabled. Enable it with `/habits toggle enabled:true`.',
+          content: 'Custom habit tracker is disabled. Enable it with `/settings flags feature:habitTrackingEnabled enabled:true`.',
           ephemeral: true,
         });
         return;

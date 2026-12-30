@@ -3,40 +3,11 @@ import {
   ChatInputCommandInteraction,
   SlashCommandBuilder,
 } from 'discord.js';
-import { getDb } from '../database/db';
-import { dbGet, dbRun } from '../database/helpers';
-import {
-  formatDateInTimeZone,
-  formatTimeInTimeZone,
-  isValidTimeZone,
-  normalizeHHMM,
-  resolveTimeZone,
-} from '../utils/timezone';
-
-function describeNow(timezone: string): string {
-  const now = new Date();
-  const time = formatTimeInTimeZone(now, timezone);
-  const date = formatDateInTimeZone(now, timezone, {
-    weekday: 'short',
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-  return `${time} on ${date}`;
-}
-
-async function upsertTimezone(userId: string, guildId: string, timezone: string): Promise<void> {
-  await dbRun(
-    getDb(),
-    `INSERT INTO user_settings (user_id, guild_id, timezone, updated_at)
-     VALUES (?, ?, ?, datetime('now'))
-     ON CONFLICT(user_id) DO UPDATE SET
-       guild_id = excluded.guild_id,
-       timezone = excluded.timezone,
-       updated_at = datetime('now')`,
-    [userId, guildId, timezone]
-  );
-}
+import { execute as executeSettings } from '../services/settingsView';
+import { execute as executeFlags } from '../services/featureFlagsView';
+import { execute as executeNotion } from '../services/notionView';
+import { FEATURE_FLAGS } from '../utils/featureFlags';
+import { logError } from '../utils/errorLogger';
 
 const SUMMARY_CHANNEL_TYPES = [
   ChannelType.GuildText,
@@ -48,7 +19,7 @@ const SUMMARY_CHANNEL_TYPES = [
 
 export const data = new SlashCommandBuilder()
   .setName('settings')
-  .setDescription('Manage your timezone, personal channel, and daily summary')
+  .setDescription('Manage your timezone, personal channel, daily summary, feature flags, and Notion')
   .addSubcommand(sub =>
     sub
       .setName('timezone')
@@ -83,7 +54,7 @@ export const data = new SlashCommandBuilder()
         opt.setName('timezone').setDescription('Timezone for the summary (defaults to your /settings timezone)').setRequired(false)
       )
       .addBooleanOption(opt =>
-        opt.setName('dm').setDescription('Send summaries in private DMs instead of your personal channel').setRequired(false)
+        opt.setName('dm').setDescription('Send summaries and reminders in private DMs instead of your personal channel').setRequired(false)
       )
       .addChannelOption(opt =>
         opt
@@ -110,7 +81,7 @@ export const data = new SlashCommandBuilder()
       .addNumberOption(opt =>
         opt
           .setName('percent')
-          .setDescription('Percent threshold for unchanged (default 10) ')
+          .setDescription('Percent threshold for unchanged (default 10)')
           .setRequired(false)
           .setMinValue(0)
           .setMaxValue(1000)
@@ -123,273 +94,60 @@ export const data = new SlashCommandBuilder()
           .setMinValue(0.1)
           .setMaxValue(10)
       )
-  );
+  )
+  .addSubcommand(sub =>
+    sub
+      .setName('flags')
+      .setDescription('List or toggle your personal Pact features (all off by default)')
+      .addStringOption(option =>
+        option
+          .setName('feature')
+          .setDescription('Feature to toggle (omit to list all feature flags)')
+          .setRequired(false)
+          .addChoices(...FEATURE_FLAGS.map(flag => ({ name: flag.label, value: flag.name })))
+      )
+      .addBooleanOption(option =>
+        option
+          .setName('enabled')
+          .setDescription('Enable or disable the selected feature for yourself')
+          .setRequired(false)
+      )
+  )
+  .addSubcommand(sub =>
+    sub
+      .setName('notion-connect')
+      .setDescription('Connect a Notion database for your tracked tasks')
+      .addStringOption(opt => opt.setName('database_id').setDescription('Notion database ID or URL').setRequired(true))
+      .addStringOption(opt => opt.setName('label').setDescription('Label for this database (default: default)').setRequired(false))
+      .addStringOption(opt => opt.setName('date_property').setDescription('Date property name (auto-detected if omitted)').setRequired(false))
+      .addStringOption(opt => opt.setName('title_property').setDescription('Title property name (auto-detected if omitted)').setRequired(false))
+  )
+  .addSubcommand(sub =>
+    sub
+      .setName('notion-disconnect')
+      .setDescription('Disconnect a Notion database from your account')
+      .addStringOption(opt => opt.setName('label').setDescription('Label to disconnect (default: default)').setRequired(false))
+  )
+  .addSubcommand(sub => sub.setName('notion-list').setDescription('List Notion databases connected in this server'));
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
-    if (!interaction.guildId) {
-      await interaction.reply({ content: '❌ This command can only be used in a server.', ephemeral: true });
-      return;
-    }
-
-    await interaction.deferReply({ ephemeral: true });
     const sub = interaction.options.getSubcommand();
-    const db = getDb();
-    const userId = interaction.user.id;
-    const guildId = interaction.guildId;
-
-    if (sub === 'timezone') {
-      const reset = interaction.options.getBoolean('reset') ?? false;
-      const timezoneRaw = interaction.options.getString('timezone');
-
-      if (!reset && timezoneRaw === null) {
-        const row = await dbGet<{ timezone?: string }>(
-          db,
-          'SELECT timezone FROM user_settings WHERE user_id = ?',
-          [userId]
-        );
-        const tz = resolveTimeZone(row?.timezone);
-        await interaction.editReply({
-          content: `🌐 Your timezone: **${tz}**\n🕐 Your local time: ${describeNow(tz)}`,
-        });
-        return;
-      }
-
-      if (reset) {
-        await upsertTimezone(userId, guildId, 'UTC');
-        await interaction.editReply({
-          content: `🔁 Timezone reset to **UTC**\n🕐 UTC time: ${describeNow('UTC')}`,
-        });
-        return;
-      }
-
-      const timezone = (timezoneRaw ?? '').trim();
-      if (!isValidTimeZone(timezone)) {
-        await interaction.editReply({
-          content:
-            '❌ Invalid timezone. Use an IANA timezone name such as `America/New_York`, `Europe/London`, `Asia/Tokyo`, or `UTC`.',
-        });
-        return;
-      }
-
-      await upsertTimezone(userId, guildId, timezone);
-      await interaction.editReply({
-        content:
-          `✅ Timezone set to **${timezone}**\n🕐 Your local time: ${describeNow(timezone)}\n\n` +
-          'Daily summaries and day-based statistics will now use this timezone.',
-      });
-      return;
+    if (sub === 'flags') {
+      await executeFlags(interaction);
+    } else if (sub === 'notion-connect') {
+      await executeNotion(interaction, 'connect');
+    } else if (sub === 'notion-disconnect') {
+      await executeNotion(interaction, 'disconnect');
+    } else if (sub === 'notion-list') {
+      await executeNotion(interaction, 'list');
+    } else {
+      await executeSettings(interaction, sub);
     }
-
-    if (sub === 'channel') {
-      const selected = interaction.options.getChannel('channel') ?? interaction.channel;
-      const channelId = selected && 'id' in selected ? selected.id : null;
-      if (!channelId) {
-        await interaction.editReply({ content: '❌ Could not determine a channel. Provide a channel or run this in a channel/thread.' });
-        return;
-      }
-      await dbRun(
-        db,
-        `INSERT INTO user_settings (user_id, guild_id, personal_channel_id, daily_summary_channel_id, updated_at)
-         VALUES (?, ?, ?, ?, datetime('now'))
-         ON CONFLICT(user_id) DO UPDATE SET
-           guild_id = excluded.guild_id,
-           personal_channel_id = excluded.personal_channel_id,
-           daily_summary_channel_id = excluded.daily_summary_channel_id,
-           updated_at = datetime('now')`,
-        [userId, guildId, channelId, channelId]
-      );
-
-      await interaction.editReply({
-        content: `✅ Your personal channel has been set to <#${channelId}>.\n\nYou will receive reminders and notifications there.`,
-      });
-      console.log(`📱 User ${userId} set personal channel to ${channelId}`);
-      return;
-    }
-
-    if (sub === 'summary') {
-      const settings = await dbGet<any>(
-        db,
-        'SELECT * FROM user_settings WHERE user_id = ?',
-        [userId]
-      );
-      const rawTime = interaction.options.getString('time');
-      const rawTimezone = interaction.options.getString('timezone');
-      const dmOption = interaction.options.getBoolean('dm');
-      const selectedChannel = interaction.options.getChannel('channel');
-
-      if (rawTime === null && rawTimezone === null && dmOption === null && !selectedChannel) {
-        const configuredTime = normalizeHHMM(settings?.daily_summary_time);
-        const timezone = resolveTimeZone(settings?.timezone);
-        const dmEnabled = Boolean(Number(settings?.dm_summary_enabled) || settings?.dm_summary_enabled === true);
-        const channelId = settings?.personal_channel_id || settings?.daily_summary_channel_id;
-        const delivery = dmEnabled
-          ? 'private DMs'
-          : channelId
-            ? `channel <#${channelId}>`
-            : 'not configured';
-        await interaction.editReply({
-          content: configuredTime
-            ? `📊 **Daily Summary Settings**\n⏰ Time: ${configuredTime} (${timezone})\n📬 Delivery: ${delivery}`
-            : '📊 Daily summary is not configured yet. Use `/settings summary time:<HH:MM>` to set it up.',
-        });
-        return;
-      }
-
-      let time = normalizeHHMM(settings?.daily_summary_time);
-      if (rawTime !== null) {
-        time = normalizeHHMM(rawTime);
-        if (!time) {
-          await interaction.editReply({
-            content: '❌ Invalid time format. Please use 24-hour HH:MM (e.g. 18:00, 09:30).',
-          });
-          return;
-        }
-      }
-      if (!time) {
-        await interaction.editReply({
-          content: '❌ Please provide a summary time, e.g. `time:18:00`.',
-        });
-        return;
-      }
-
-      let timezone = resolveTimeZone(settings?.timezone);
-      if (rawTimezone !== null) {
-        if (!isValidTimeZone(rawTimezone)) {
-          await interaction.editReply({
-            content: '❌ Invalid timezone. Examples: America/New_York, Europe/London, Asia/Tokyo, UTC',
-          });
-          return;
-        }
-        timezone = rawTimezone.trim();
-      }
-
-      const existingDm = Boolean(Number(settings?.dm_summary_enabled) || settings?.dm_summary_enabled === true);
-      const dmEnabled = dmOption === null ? existingDm : dmOption;
-      const personalChannelId =
-        selectedChannel?.id || settings?.personal_channel_id || settings?.daily_summary_channel_id || null;
-
-      if (!dmEnabled && !personalChannelId) {
-        await interaction.editReply({
-          content:
-            '❌ Please set your personal channel first using `/settings channel`, or set `dm:true` to receive summaries in private messages.',
-        });
-        return;
-      }
-
-      await dbRun(
-        db,
-        `INSERT INTO user_settings
-         (user_id, guild_id, daily_summary_time, personal_channel_id, daily_summary_channel_id, dm_summary_enabled, timezone, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
-         ON CONFLICT(user_id) DO UPDATE SET
-           guild_id = excluded.guild_id,
-           daily_summary_time = excluded.daily_summary_time,
-           personal_channel_id = COALESCE(excluded.personal_channel_id, user_settings.personal_channel_id),
-           daily_summary_channel_id = COALESCE(excluded.daily_summary_channel_id, user_settings.daily_summary_channel_id),
-           dm_summary_enabled = excluded.dm_summary_enabled,
-           timezone = excluded.timezone,
-           updated_at = datetime('now')`,
-        [userId, guildId, time, personalChannelId, personalChannelId, dmEnabled ? 1 : 0, timezone]
-      );
-
-      const delivery = dmEnabled
-        ? '📬 Delivery: private DMs'
-        : `📢 Channel: <#${personalChannelId}>`;
-
-      await interaction.editReply({
-        content:
-          `✅ **Daily Summary Configured!**\n\n` +
-          `⏰ Time: ${time} (${timezone})\n` +
-          `${delivery}\n\n` +
-          'You will receive a daily summary of your focus sessions, including:\n' +
-          '• ✅ Completed tasks\n' +
-          '• ❌ Missed tasks\n' +
-          '• ⏹️ Unfinished tasks\n' +
-          '• ⏱️ Total focus time\n' +
-          '• ☕ Total break time\n' +
-          '• 📅 Calendar changes',
-      });
-
-      console.log(`📊 Configured daily summary for ${interaction.user.username} at ${time} ${timezone}`);
-      return;
-    }
-
-    if (sub === 'productivity') {
-      const settings = await dbGet<any>(
-        db,
-        'SELECT * FROM user_settings WHERE user_id = ?',
-        [userId]
-      );
-      const mode = interaction.options.getString('mode');
-      const percent = interaction.options.getNumber('percent');
-      const stdevMultiplier = interaction.options.getNumber('stdev_multiplier');
-
-      if (mode === null && percent === null && stdevMultiplier === null) {
-        const currentMode = settings?.productivity_threshold_mode === 'stdev' ? 'stdev' : 'percent';
-        const currentPercent =
-          settings?.productivity_threshold_percent !== null &&
-          settings?.productivity_threshold_percent !== undefined &&
-          Number.isFinite(Number(settings.productivity_threshold_percent))
-            ? Number(settings.productivity_threshold_percent)
-            : 10;
-        const currentMultiplier =
-          settings?.productivity_threshold_stdev_multiplier !== null &&
-          settings?.productivity_threshold_stdev_multiplier !== undefined &&
-          Number.isFinite(Number(settings.productivity_threshold_stdev_multiplier))
-            ? Number(settings.productivity_threshold_stdev_multiplier)
-            : 1;
-        await interaction.editReply({
-          content:
-            `Weekly productivity threshold:\n` +
-            `Mode: ${currentMode}\n` +
-            `Percent: ${currentPercent}%\n` +
-            `Stdev multiplier: ${currentMultiplier}`,
-        });
-        return;
-      }
-
-      const nextMode = mode ?? (settings?.productivity_threshold_mode === 'stdev' ? 'stdev' : 'percent');
-      const existingPercent =
-        settings?.productivity_threshold_percent !== null &&
-        settings?.productivity_threshold_percent !== undefined &&
-        Number.isFinite(Number(settings.productivity_threshold_percent))
-          ? Number(settings.productivity_threshold_percent)
-          : 10;
-      const existingMultiplier =
-        settings?.productivity_threshold_stdev_multiplier !== null &&
-        settings?.productivity_threshold_stdev_multiplier !== undefined &&
-        Number.isFinite(Number(settings.productivity_threshold_stdev_multiplier))
-          ? Number(settings.productivity_threshold_stdev_multiplier)
-          : 1;
-      const nextPercent = percent ?? existingPercent;
-      const nextMultiplier = stdevMultiplier ?? existingMultiplier;
-      await dbRun(
-        db,
-        `INSERT INTO user_settings (user_id, guild_id, productivity_threshold_mode, productivity_threshold_percent, productivity_threshold_stdev_multiplier, updated_at)
-         VALUES (?, ?, ?, ?, ?, datetime('now'))
-         ON CONFLICT(user_id) DO UPDATE SET
-           guild_id = excluded.guild_id,
-           productivity_threshold_mode = excluded.productivity_threshold_mode,
-           productivity_threshold_percent = excluded.productivity_threshold_percent,
-           productivity_threshold_stdev_multiplier = excluded.productivity_threshold_stdev_multiplier,
-           updated_at = datetime('now')`,
-        [userId, guildId, nextMode, nextPercent, nextMultiplier]
-      );
-      await interaction.editReply({
-        content:
-          `✅ Weekly productivity threshold updated:\n` +
-          `Mode: ${nextMode}\n` +
-          `Percent: ${nextPercent}%\n` +
-          `Stdev multiplier: ${nextMultiplier}`,
-      });
-      return;
-    }
-
-    await interaction.editReply({ content: 'Unknown settings subcommand.' });
   } catch (error) {
     console.error('Error in /settings command:', error);
-    if (interaction.deferred || interaction.replied) {
+    await logError(error instanceof Error ? error : new Error(String(error)), 'Settings Command', false);
+    if (interaction.replied || interaction.deferred) {
       await interaction.editReply({ content: '❌ An error occurred while updating your settings.' }).catch(() => undefined);
     } else {
       await interaction.reply({ content: '❌ An error occurred while updating your settings.', ephemeral: true }).catch(() => undefined);
