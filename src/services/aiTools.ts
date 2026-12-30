@@ -2,9 +2,11 @@ import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
 import { loadConfig } from '../utils/config';
 import { formatNoteDateTime, parseUserDateTime } from '../utils/timeParsing';
-import { addDaysToDateKey, getDayBoundsInTimeZone, getUserTimeZone, zonedDateTimeToUtcForDateKey } from '../utils/timezone';
+import { addDaysToDateKey, getDateKeyInTimeZone, getDayBoundsInTimeZone, getUserTimeZone, zonedDateTimeToUtcForDateKey } from '../utils/timezone';
 import { getCalendarEvents } from './calendarService';
+import { buildDailySummaryEmbed } from './summaryService';
 import { getUserStatsData } from './statsService';
+import { getAccountabilitySettings, isLockdownActive } from './accountabilityService';
 import {
   addHabit,
   completeHabit,
@@ -13,6 +15,7 @@ import {
   getTodayCompletion,
   isHabitSystemEnabled,
   parseHHMMToMinutes,
+  removeHabit,
 } from './customHabitService';
 
 export interface AiToolContext {
@@ -111,6 +114,70 @@ export function getAiToolDefinitions(): any[] {
     {
       type: 'function',
       function: {
+        name: 'get_upcoming_calendar_tasks',
+        description: 'Get the current user\'s timed calendar tasks from today through the next N days (default 1, max 14).',
+        parameters: {
+          type: 'object',
+          properties: {
+            days: { type: 'integer', description: 'Number of days to include starting today (1-14, default 1)' },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_daily_summary',
+        description: 'Get the current user\'s daily focus summary for a day, including focus time, sessions, tasks, and calendar changes.',
+        parameters: {
+          type: 'object',
+          properties: {
+            date: { type: 'string', description: 'Optional day: "today" (default), "yesterday", "YYYY-MM-DD", or a date/time string' },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_habit_insights',
+        description: 'Get the current user\'s custom habit performance over the last 30 days, with streaks, misses, and on-time rates.',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_accountability_status',
+        description: 'Get the current user\'s accountability settings, partner links, and lockdown status for this server.',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'get_token_balance',
+        description: 'Get the current user\'s token balance, tokens earned, and tokens spent in this server.',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'remove_habit',
+        description: 'Remove (deactivate) one of the current user\'s custom habits by ID or exact name.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'integer', description: 'Habit ID' },
+            name: { type: 'string', description: 'Exact habit name if ID is unknown' },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
         name: 'add_habit',
         description: 'Add a habit to the current user\'s custom habit tracker.',
         parameters: {
@@ -178,6 +245,54 @@ function parseFilterDate(
   const parsed = parseUserDateTime(trimmed, timezone);
   if (!parsed) return { ok: false };
   return { ok: true, iso: parsed.toISOString() };
+}
+
+function parseSummaryDate(value: unknown, timezone: string): { ok: boolean; date?: Date } {
+  if (value === undefined || value === null || value === '') return { ok: true, date: new Date() };
+  if (typeof value !== 'string') return { ok: false };
+  const trimmed = value.trim().toLowerCase();
+  if (trimmed === 'today') return { ok: true, date: new Date() };
+  if (trimmed === 'yesterday') {
+    const key = addDaysToDateKey(getDateKeyInTimeZone(new Date(), timezone), -1);
+    return { ok: true, date: zonedDateTimeToUtcForDateKey(key, 12, 0, timezone) };
+  }
+  const dateOnly = trimmed.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
+  if (dateOnly) {
+    const month = Number(dateOnly[2]);
+    const day = Number(dateOnly[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return { ok: false };
+    const key = `${dateOnly[1]}-${dateOnly[2]}-${dateOnly[3]}`;
+    return { ok: true, date: zonedDateTimeToUtcForDateKey(key, 12, 0, timezone) };
+  }
+  const parsed = parseUserDateTime(value.trim(), timezone);
+  if (!parsed) return { ok: false };
+  return { ok: true, date: parsed };
+}
+
+async function getUserCalendarTasks(
+  userId: string,
+  guildId: string,
+  start: Date,
+  end: Date
+): Promise<any[]> {
+  const guildConfig = loadConfig().guilds[guildId];
+  const calendars = Object.entries(guildConfig?.googleCalendar ?? {})
+    .filter(([, cal]: [string, any]) => cal.userId === userId)
+    .map(([, cal]: [string, any]) => cal);
+  const tasks: any[] = [];
+  for (const cal of calendars) {
+    const events = await getCalendarEvents(cal.calendarId, start, end);
+    for (const event of events) {
+      tasks.push({
+        id: event.id,
+        name: event.summary,
+        start: event.start.toISOString(),
+        end: event.end.toISOString(),
+      });
+    }
+  }
+  tasks.sort((a, b) => a.start.localeCompare(b.start));
+  return tasks;
 }
 
 export async function executeAiTool(
@@ -403,24 +518,196 @@ export async function executeAiTool(
       if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
       const timezone = await getUserTimeZone(userId, guildId);
       const { start, end } = getDayBoundsInTimeZone(new Date(), timezone);
-      const guildConfig = loadConfig().guilds[guildId];
-      const calendars = Object.entries(guildConfig?.googleCalendar ?? {})
-        .filter(([, cal]: [string, any]) => cal.userId === userId)
-        .map(([, cal]: [string, any]) => cal);
-      const tasks: any[] = [];
-      for (const cal of calendars) {
-        const events = await getCalendarEvents(cal.calendarId, start, end);
-        for (const event of events) {
-          tasks.push({
-            id: event.id,
-            name: event.summary,
-            start: event.start.toISOString(),
-            end: event.end.toISOString(),
-          });
-        }
+      return JSON.stringify({ timezone, tasks: await getUserCalendarTasks(userId, guildId, start, end) });
+    }
+
+    if (name === 'get_upcoming_calendar_tasks') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      const timezone = await getUserTimeZone(userId, guildId);
+      const requestedDays =
+        typeof args?.days === 'number' && Number.isFinite(args.days) ? Math.floor(args.days) : 1;
+      const days = Math.min(14, Math.max(1, requestedDays));
+      const now = new Date();
+      const { start } = getDayBoundsInTimeZone(now, timezone);
+      const endKey = addDaysToDateKey(getDateKeyInTimeZone(now, timezone), days);
+      const { start: end } = getDayBoundsInTimeZone(
+        zonedDateTimeToUtcForDateKey(endKey, 12, 0, timezone),
+        timezone
+      );
+      return JSON.stringify({
+        timezone,
+        days,
+        tasks: await getUserCalendarTasks(userId, guildId, start, end),
+      });
+    }
+
+    if (name === 'get_daily_summary') {
+      const timezone = await getUserTimeZone(userId, guildId || undefined);
+      const parsed = parseSummaryDate(args?.date, timezone);
+      if (!parsed.ok || !parsed.date) return JSON.stringify({ error: 'Invalid date' });
+      const embed = await buildDailySummaryEmbed(
+        {
+          user_id: userId,
+          guild_id: guildId || null,
+          timezone,
+        },
+        { now: parsed.date }
+      );
+      const json = embed.toJSON();
+      return JSON.stringify({
+        timezone,
+        date: getDateKeyInTimeZone(parsed.date, timezone),
+        title: json.title ?? null,
+        description: json.description ?? null,
+        fields: (json.fields ?? []).map((field: any) => ({
+          name: field.name,
+          value: field.value,
+        })),
+      });
+    }
+
+    if (name === 'get_habit_insights') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      const timezone = await getUserTimeZone(userId, guildId);
+      if (!(await isHabitSystemEnabled(userId, guildId))) {
+        return JSON.stringify({ timezone, enabled: false, habits: [] });
       }
-      tasks.sort((a, b) => a.start.localeCompare(b.start));
-      return JSON.stringify({ timezone, tasks });
+      const todayKey = getDateKeyInTimeZone(new Date(), timezone);
+      const startKey = addDaysToDateKey(todayKey, -29);
+      const habits = await getActiveHabits(userId, guildId);
+      const completions = await dbAll<any>(
+        db,
+        `SELECT habit_id, date_key, on_time, proof_verified
+         FROM habit_completions
+         WHERE user_id = ? AND guild_id = ? AND date_key >= ?
+         ORDER BY date_key DESC`,
+        [userId, guildId, startKey]
+      );
+      const byHabit = new Map<number, any[]>();
+      for (const row of completions) {
+        if (!byHabit.has(row.habit_id)) byHabit.set(row.habit_id, []);
+        byHabit.get(row.habit_id)!.push(row);
+      }
+      let totalCompletions = 0;
+      let totalOnTime = 0;
+      let totalLateOrMissed = 0;
+      const result = habits.map(habit => {
+        const rows = byHabit.get(habit.id) ?? [];
+        const lateOrMissed = rows.filter(row => row.on_time !== null && row.on_time !== undefined && Number(row.on_time) === 0).length;
+        const onTime = rows.length - lateOrMissed;
+        totalCompletions += rows.length;
+        totalOnTime += onTime;
+        totalLateOrMissed += lateOrMissed;
+        return {
+          id: habit.id,
+          name: habit.name,
+          description: habit.description ?? null,
+          deadline:
+            habit.completion_time_minutes !== null && habit.completion_time_minutes !== undefined
+              ? formatMinutesAsHHMM(Number(habit.completion_time_minutes))
+              : null,
+          streak: habit.current_streak,
+          consecutiveMisses: habit.consecutive_misses,
+          completedLast30Days: rows.length,
+          onTimeLast30Days: onTime,
+          lateOrMissedLast30Days: lateOrMissed,
+          lastCompletedDate: rows[0]?.date_key ?? null,
+          completedToday: rows.some(row => row.date_key === todayKey),
+        };
+      });
+      return JSON.stringify({
+        timezone,
+        enabled: true,
+        windowDays: 30,
+        summary: {
+          activeHabits: habits.length,
+          completions: totalCompletions,
+          onTimeRate:
+            totalCompletions > 0 ? Math.round((totalOnTime / totalCompletions) * 1000) / 10 : null,
+          lateOrMissed: totalLateOrMissed,
+        },
+        habits: result,
+      });
+    }
+
+    if (name === 'get_accountability_status') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      const settings = await getAccountabilitySettings(userId, guildId);
+      if (!settings) {
+        return JSON.stringify({ configured: false, enabled: false, partners: [] });
+      }
+      const links = await dbAll<any>(
+        db,
+        `SELECT user_id, partner_user_id, requested_by, status
+         FROM accountability_links
+         WHERE guild_id = ? AND (user_id = ? OR partner_user_id = ?)
+         ORDER BY id DESC`,
+        [guildId, userId, userId]
+      );
+      return JSON.stringify({
+        configured: true,
+        enabled: settings.enabled,
+        completionThreshold: settings.completionThreshold,
+        startGraceMinutes: settings.startGraceMinutes,
+        dailyCheckTime: settings.dailyCheckTime,
+        alerts: {
+          notStarted: settings.notStartedEnabled,
+          completionRate: settings.completionRateEnabled,
+          habitMissed: settings.habitMissedEnabled,
+        },
+        lockdownActive: isLockdownActive(settings),
+        lockdownUntil: settings.lockdownUntil,
+        partners: links.map(link => ({
+          partnerUserId: link.user_id === userId ? link.partner_user_id : link.user_id,
+          direction: link.user_id === userId ? 'outgoing' : 'incoming',
+          status: link.status,
+        })),
+      });
+    }
+
+    if (name === 'get_token_balance') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      const balance = await dbGet<{ tokens: number }>(
+        db,
+        'SELECT tokens FROM user_tokens WHERE user_id = ? AND guild_id = ?',
+        [userId, guildId]
+      );
+      const earned = await dbGet<{ total: number | null }>(
+        db,
+        'SELECT SUM(tokens_earned) as total FROM habit_submissions WHERE user_id = ? AND guild_id = ?',
+        [userId, guildId]
+      );
+      const spent = await dbGet<{ total: number | null }>(
+        db,
+        'SELECT SUM(amount) as total FROM token_spending WHERE user_id = ? AND guild_id = ?',
+        [userId, guildId]
+      );
+      return JSON.stringify({
+        tokens: Number(balance?.tokens) || 0,
+        totalEarned: Number(earned?.total) || 0,
+        totalSpent: Number(spent?.total) || 0,
+      });
+    }
+
+    if (name === 'remove_habit') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      let habit: any = null;
+      if (typeof args?.id === 'number' && Number.isFinite(args.id)) {
+        habit = await dbGet<any>(
+          db,
+          'SELECT * FROM habit_definitions WHERE id = ? AND user_id = ? AND guild_id = ? AND active = 1',
+          [Math.floor(args.id), userId, guildId]
+        );
+      } else if (typeof args?.name === 'string' && args.name.trim()) {
+        habit = await dbGet<any>(
+          db,
+          'SELECT * FROM habit_definitions WHERE user_id = ? AND guild_id = ? AND active = 1 AND lower(name) = lower(?) LIMIT 1',
+          [userId, guildId, args.name.trim()]
+        );
+      }
+      if (!habit) return JSON.stringify({ error: 'Habit not found' });
+      const removed = await removeHabit(userId, guildId, habit.id);
+      return JSON.stringify({ ok: removed, id: habit.id, name: habit.name });
     }
 
     if (name === 'add_habit') {

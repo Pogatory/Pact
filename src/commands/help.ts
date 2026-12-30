@@ -54,7 +54,7 @@ const SECTIONS: Array<{ name: string; value: string }> = [
       '`/config shutdown` — gracefully stop the bot (Admin)',
       '`/server-info` — server information and bot permissions',
       '`/help` — show this help message',
-      'Ping the bot with a question to ask the AI chatbot about features and setup.',
+      'Ping the bot to ask about features, your stats, notes, habits, and setup.',
     ].join('\n'),
   },
 ];

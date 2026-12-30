@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 3.1.0
+**Version:** 3.2.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar integration, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, and an AI chatbot using the Flowmodoro framework.
 
@@ -28,7 +28,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🌐 **Per-User Timezones**: IANA timezone support for summaries, daily stats, habit cutoffs, calendar days, and `/session modify`
 - 🗂️ **Habit Tracker & Tokens**: Daily habit image submissions with early/late windows, a token gacha, token balance, and reward spending
 - 🗄️ **Database Logging**: SQLite database for sessions, breaks, reminders, calendar changes, habit submissions, tokens, and settings
-- 🤖 **AI Chatbot**: Ping the bot in any channel or thread and it replies using recent chat context and image attachments via OpenRouter; follow-ups pass a decisions-model relevance check, and the bot can use tools for notes, productivity insights, progress, habits, and calendar tasks
+- 🤖 **AI Chatbot**: Ping the bot in any channel or thread and it replies using recent chat context and image attachments via OpenRouter; follow-ups pass a decisions-model relevance check, and the bot can use tools for notes, productivity insights, daily summaries, progress, habits, accountability status, tokens, and calendar tasks
 - 🔐 **Admin Tools**: Server setup, calendar management, feature flags, graceful shutdown, and centralized error logging
 
 ## Commands
@@ -346,7 +346,7 @@ AI replies may span multiple lines or short paragraphs when useful. Exclamation 
 **Notes:**
 
 - The bot reads `README.md` from the project root (cached by file modification time) and includes it in the AI system prompt so it can answer questions about its own features and setup.
-- **AI task tools:** the chatbot can call tools for `add_fleeting_note`, `list_fleeting_notes` (with optional date range), `clear_fleeting_notes` (clear active notes from/after or up to a date), `update_fleeting_note`, `get_productivity_insights` (most productive time of day, weekday patterns, trends, breaks, top tasks), `get_focus_progress`, `get_today_calendar_tasks`, `add_habit`, `list_habits`, and `complete_habit`. Tools always operate on the requesting user's data and are limited to safe, user-scoped actions.
+- **AI task tools:** the chatbot can call tools for `add_fleeting_note`, `list_fleeting_notes` (with optional date range), `clear_fleeting_notes` (clear active notes from/after or up to a date), `update_fleeting_note`, `get_productivity_insights` (most productive time of day, weekday patterns, trends, breaks, top tasks), `get_focus_progress`, `get_today_calendar_tasks`, `get_upcoming_calendar_tasks` (next N days), `get_daily_summary` (today/yesterday/any date), `get_habit_insights` (30-day habit performance), `get_accountability_status`, `get_token_balance`, `add_habit`, `list_habits`, `complete_habit`, and `remove_habit`. Tools always operate on the requesting user's data and are limited to safe, user-scoped actions.
 - Admins can edit `config.json` through `/config show` and `/config ai` without manually editing the file.
 - Chat history is read on demand from Discord — it is not stored in the database or sent anywhere except the OpenRouter request.
 - Only messages in the current channel/thread are read; the bot also filters out other bots' messages.
