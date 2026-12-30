@@ -6,6 +6,7 @@ import {
 } from 'discord.js';
 import { loadConfig, saveConfig } from '../utils/config';
 import { getAuthUrl } from '../services/googleAuth';
+import { resolveDisplayName } from '../utils/userNames';
 
 function isPlaceholderCalendarId(value?: string | null): boolean {
   if (!value) return true;
@@ -197,8 +198,9 @@ async function handleRemove(interaction: ChatInputCommandInteraction): Promise<v
 
   // Check if calendar exists and belongs to the specified user
   if (!calendar || calendar.userId !== user.id) {
+    const displayName = await resolveDisplayName(interaction.client, interaction.guildId, user.id);
     await interaction.reply({
-      content: `❌ No calendar found with label "${label}" for ${user.username}.`,
+      content: `❌ No calendar found with label "${label}" for ${displayName}.`,
       ephemeral: true,
     });
     return;

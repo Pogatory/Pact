@@ -16,6 +16,7 @@ import {
 import { loadConfig } from '../utils/config';
 import { getUserTasks } from '../services/taskService';
 import { logError } from '../utils/errorLogger';
+import { getInteractionDisplayName } from '../utils/userNames';
 import {
   addDaysToDateKey,
   formatTimeInTimeZone,
@@ -92,7 +93,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const sub = interaction.options.getSubcommand();
     const guildId = interaction.guildId;
     const userId = interaction.user.id;
-    const userName = interaction.user.username;
+    const userName = getInteractionDisplayName(interaction);
 
     if (sub === 'finish') {
       await handleFinish(interaction, guildId, userId, userName);

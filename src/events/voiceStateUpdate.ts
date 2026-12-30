@@ -10,6 +10,7 @@ import { findTaskForNewSession } from '../utils/taskUtils';
 import { loadConfig } from '../utils/config';
 import { getDb } from '../database/db';
 import { dbRun } from '../database/helpers';
+import { resolveDisplayName } from '../utils/userNames';
 
 export const name = Events.VoiceStateUpdate;
 
@@ -65,9 +66,11 @@ export async function execute(oldState: VoiceState, newState: VoiceState): Promi
     if (!guildConfig || !guildConfig.voiceChannelId) return;
 
     const userId = newState.id;
-    const userName = newState.member?.user.username || 'Unknown';
     const targetChannelId = guildConfig.voiceChannelId;
     const guildId = newState.guild.id;
+    const userName =
+      newState.member?.displayName ||
+      (await resolveDisplayName(newState.client, guildId, userId));
 
     console.log(`[VOICE] ${userName}: oldChannel=${oldState.channelId} -> newChannel=${newState.channelId}, target=${targetChannelId}`);
 

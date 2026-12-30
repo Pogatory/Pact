@@ -19,8 +19,7 @@ const SECTIONS: Array<{ name: string; value: string }> = [
     value: [
       '`/habits toggle|add|edit|list|complete|remove` — custom habit tracker with streaks, deadlines, and optional proof',
       '`/habits complete name:<text> [proof]` — complete by name instead of ID (ID options support search/autocomplete)',
-      '`/weekly plan stop:<text> start:<text> continue:<text>` — set at least one item in each section',
-      '`/weekly show` — show this week\'s STOP / START / CONTINUE plan',
+      'Weekly productivity review includes a STOP / START / CONTINUE button; each section needs at least one item or you get pinged the next day',
     ].join('\n'),
   },
   {
@@ -38,15 +37,15 @@ const SECTIONS: Array<{ name: string; value: string }> = [
     name: 'Personal settings',
     value: [
       '`/settings timezone [timezone] [reset]` — show or set your timezone',
-      '`/settings channel channel:#channel` — personal notification channel',
-      '`/settings summary [time] [timezone] [dm]` — show or configure daily summary',
+      '`/settings channel channel:#channel-or-thread` — personal notification channel or thread',
+      '`/settings summary [time] [timezone] [dm] [channel]` — daily summary time, delivery, and channel/thread',
       '`/settings productivity [mode] [percent] [stdev_multiplier]` — weekly review thresholds',
     ].join('\n'),
   },
   {
     name: 'Administration & help',
     value: [
-      '`/setup voice_channel:#channel log_channel:#channel` — server setup',
+      '`/setup voice_channel:#voice log_channel:#channel-or-thread` — server setup (focus voice channel must be a voice channel)',
       '`/calendar add|remove|list|auth` — Google Calendar management',
       '`/notion connect|disconnect|list` — read-only Notion calendar task source',
       '`/config show|ai|reminder|session-policy|admin` — bot configuration (Admin)',

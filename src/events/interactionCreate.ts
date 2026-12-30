@@ -14,6 +14,8 @@ import { handleStatsPageButton } from '../commands/stats';
 import { handleNoteButton } from '../services/noteService';
 import { handleAccountabilityButton } from '../services/accountabilityService';
 import { formatTimeInTimeZone, getUserTimeZone } from '../utils/timezone';
+import { getInteractionDisplayName } from '../utils/userNames';
+import { handleWeeklyPlanButton, handleWeeklyPlanModal } from '../services/selfRegulationService';
 
 export const name = Events.InteractionCreate;
 
@@ -59,6 +61,8 @@ export async function execute(interaction: Interaction): Promise<void> {
   } else if (interaction.isModalSubmit()) {
     if (interaction.customId === 'custom_break_modal') {
       await handleCustomBreakModal(interaction);
+    } else if (interaction.customId.startsWith('weekly_plan_modal:')) {
+      await handleWeeklyPlanModal(interaction);
     }
   } else if (interaction.isButton()) {
     if (interaction.customId.startsWith('session_')) {
@@ -69,6 +73,8 @@ export async function execute(interaction: Interaction): Promise<void> {
       await handleNoteButton(interaction);
     } else if (interaction.customId.startsWith('acct:')) {
       await handleAccountabilityButton(interaction);
+    } else if (interaction.customId.startsWith('weekly_plan:')) {
+      await handleWeeklyPlanButton(interaction);
     }
   }
 }
@@ -108,7 +114,7 @@ async function handleSessionButton(interaction: ButtonInteraction): Promise<void
         interaction.client,
         interaction.guildId,
         interaction.user.id,
-        interaction.user.username,
+        getInteractionDisplayName(interaction),
         'finished'
       );
       await interaction.editReply({
@@ -119,7 +125,7 @@ async function handleSessionButton(interaction: ButtonInteraction): Promise<void
         interaction.client,
         interaction.guildId,
         interaction.user.id,
-        interaction.user.username,
+        getInteractionDisplayName(interaction),
         'stopped'
       );
       await interaction.editReply({ content: '⏹️ Session marked as stopped (unfinished).' });
@@ -198,7 +204,7 @@ async function handleCustomBreakModal(interaction: any): Promise<void> {
     }
 
     const userId = interaction.user.id;
-    const userName = interaction.user.username;
+    const userName = getInteractionDisplayName(interaction);
     const db = getDb();
 
     const session = await dbGet<any>(
@@ -326,7 +332,10 @@ async function handleTaskSelection(interaction: any): Promise<void> {
         const guildConfig = loadConfig().guilds[guildId];
 
         if (guildConfig?.logChannelId) {
-          const logChannel = interaction.guild.channels.cache.get(guildConfig.logChannelId);
+          let logChannel = interaction.guild.channels.cache.get(guildConfig.logChannelId);
+          if (!logChannel) {
+            logChannel = (await interaction.guild.channels.fetch(guildConfig.logChannelId).catch(() => null)) ?? undefined;
+          }
           if (logChannel?.isTextBased() && 'messages' in logChannel) {
             const message = await logChannel.messages.fetch(session.log_message_id);
             if (message?.embeds[0]) {

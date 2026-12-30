@@ -180,7 +180,9 @@ function formatMessageText(message: Message, botId?: string): string {
 
   for (const [id, user] of message.mentions.users) {
     if (id === botId) continue;
-    text = text.replace(new RegExp(`<@!?${id}>`, 'g'), `@${user.username}`);
+    const member = message.mentions.members?.get(id);
+    const name = member?.displayName ?? user.displayName ?? user.username;
+    text = text.replace(new RegExp(`<@!?${id}>`, 'g'), `@${name}`);
   }
 
   // Make custom emojis readable to the model.

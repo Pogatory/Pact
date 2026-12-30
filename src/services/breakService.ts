@@ -11,6 +11,7 @@ import { getDb } from '../database/db';
 import { dbGet } from '../database/helpers';
 import { logBreakStart } from '../database/queries';
 import { cancelSessionTimeout, scheduleBreakEnd, updateBreakStatus } from './sessionService';
+import { getInteractionDisplayName } from '../utils/userNames';
 
 /**
  * Shared break-start flow used by both the select menu and the custom modal.
@@ -83,7 +84,7 @@ export async function handleBreakSelection(interaction: StringSelectMenuInteract
     }
 
     const userId = interaction.user.id;
-    const userName = interaction.user.username;
+    const userName = getInteractionDisplayName(interaction);
     const guildId = interaction.guildId;
     if (!guildId) {
       await interaction.reply({ content: '❌ This can only be used in a server.', ephemeral: true });

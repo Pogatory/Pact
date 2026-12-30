@@ -29,6 +29,7 @@ import {
   renderWeeklyTrackingChart,
 } from '../services/chartService';
 import { formatDateInTimeZone, formatTimeInTimeZone } from '../utils/timezone';
+import { resolveDisplayName } from '../utils/userNames';
 
 const PAGE_COUNT = 6;
 
@@ -387,10 +388,11 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const targetUser = interaction.options.getUser('user') || interaction.user;
     const days = interaction.options.getInteger('days') || 30;
 
+    const displayName = await resolveDisplayName(interaction.client, interaction.guildId, targetUser.id);
     const page = await buildStatsPage(
       0,
       targetUser.id,
-      targetUser.username,
+      displayName,
       targetUser.displayAvatarURL(),
       days,
       interaction.guildId || undefined
@@ -437,7 +439,7 @@ export async function handleStatsPageButton(interaction: ButtonInteraction): Pro
     if (!targetUser) {
       targetUser = await interaction.client.users.fetch(targetId).catch(() => null);
     }
-    const name = targetUser?.username || `User ${targetId}`;
+    const name = await resolveDisplayName(interaction.client, interaction.guildId, targetId);
     const avatarUrl = targetUser?.displayAvatarURL() || null;
 
     const page = await buildStatsPage(

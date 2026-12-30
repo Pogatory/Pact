@@ -38,6 +38,14 @@ async function upsertTimezone(userId: string, guildId: string, timezone: string)
   );
 }
 
+const SUMMARY_CHANNEL_TYPES = [
+  ChannelType.GuildText,
+  ChannelType.GuildAnnouncement,
+  ChannelType.AnnouncementThread,
+  ChannelType.PublicThread,
+  ChannelType.PrivateThread,
+] as const;
+
 export const data = new SlashCommandBuilder()
   .setName('settings')
   .setDescription('Manage your timezone, personal channel, and daily summary')
@@ -55,13 +63,13 @@ export const data = new SlashCommandBuilder()
   .addSubcommand(sub =>
     sub
       .setName('channel')
-      .setDescription('Set the channel for personal reminders, summaries, and notifications')
+      .setDescription('Set the channel or thread for personal reminders, summaries, and notifications')
       .addChannelOption(opt =>
         opt
           .setName('channel')
-          .setDescription('The text channel to use')
-          .addChannelTypes(ChannelType.GuildText)
-          .setRequired(true)
+          .setDescription('The text channel or thread to use (leave empty to use the current channel/thread)')
+          .addChannelTypes(...SUMMARY_CHANNEL_TYPES)
+          .setRequired(false)
       )
   )
   .addSubcommand(sub =>
@@ -76,6 +84,13 @@ export const data = new SlashCommandBuilder()
       )
       .addBooleanOption(opt =>
         opt.setName('dm').setDescription('Send summaries in private DMs instead of your personal channel').setRequired(false)
+      )
+      .addChannelOption(opt =>
+        opt
+          .setName('channel')
+          .setDescription('Optional channel or thread for daily summaries')
+          .addChannelTypes(...SUMMARY_CHANNEL_TYPES)
+          .setRequired(false)
       )
   )
   .addSubcommand(sub =>
@@ -167,7 +182,12 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     }
 
     if (sub === 'channel') {
-      const channel = interaction.options.getChannel('channel', true);
+      const selected = interaction.options.getChannel('channel') ?? interaction.channel;
+      const channelId = selected && 'id' in selected ? selected.id : null;
+      if (!channelId) {
+        await interaction.editReply({ content: '❌ Could not determine a channel. Provide a channel or run this in a channel/thread.' });
+        return;
+      }
       await dbRun(
         db,
         `INSERT INTO user_settings (user_id, guild_id, personal_channel_id, daily_summary_channel_id, updated_at)
@@ -177,13 +197,13 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
            personal_channel_id = excluded.personal_channel_id,
            daily_summary_channel_id = excluded.daily_summary_channel_id,
            updated_at = datetime('now')`,
-        [userId, guildId, channel.id, channel.id]
+        [userId, guildId, channelId, channelId]
       );
 
       await interaction.editReply({
-        content: `✅ Your personal channel has been set to <#${channel.id}>.\n\nYou will receive reminders and notifications there.`,
+        content: `✅ Your personal channel has been set to <#${channelId}>.\n\nYou will receive reminders and notifications there.`,
       });
-      console.log(`📱 User ${userId} set personal channel to ${channel.id}`);
+      console.log(`📱 User ${userId} set personal channel to ${channelId}`);
       return;
     }
 
@@ -196,8 +216,9 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       const rawTime = interaction.options.getString('time');
       const rawTimezone = interaction.options.getString('timezone');
       const dmOption = interaction.options.getBoolean('dm');
+      const selectedChannel = interaction.options.getChannel('channel');
 
-      if (rawTime === null && rawTimezone === null && dmOption === null) {
+      if (rawTime === null && rawTimezone === null && dmOption === null && !selectedChannel) {
         const configuredTime = normalizeHHMM(settings?.daily_summary_time);
         const timezone = resolveTimeZone(settings?.timezone);
         const dmEnabled = Boolean(Number(settings?.dm_summary_enabled) || settings?.dm_summary_enabled === true);
@@ -245,7 +266,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
       const existingDm = Boolean(Number(settings?.dm_summary_enabled) || settings?.dm_summary_enabled === true);
       const dmEnabled = dmOption === null ? existingDm : dmOption;
-      const personalChannelId = settings?.personal_channel_id || settings?.daily_summary_channel_id || null;
+      const personalChannelId =
+        selectedChannel?.id || settings?.personal_channel_id || settings?.daily_summary_channel_id || null;
 
       if (!dmEnabled && !personalChannelId) {
         await interaction.editReply({
@@ -258,16 +280,17 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       await dbRun(
         db,
         `INSERT INTO user_settings
-         (user_id, guild_id, daily_summary_time, daily_summary_channel_id, dm_summary_enabled, timezone, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+         (user_id, guild_id, daily_summary_time, personal_channel_id, daily_summary_channel_id, dm_summary_enabled, timezone, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
          ON CONFLICT(user_id) DO UPDATE SET
            guild_id = excluded.guild_id,
            daily_summary_time = excluded.daily_summary_time,
-           daily_summary_channel_id = excluded.daily_summary_channel_id,
+           personal_channel_id = COALESCE(excluded.personal_channel_id, user_settings.personal_channel_id),
+           daily_summary_channel_id = COALESCE(excluded.daily_summary_channel_id, user_settings.daily_summary_channel_id),
            dm_summary_enabled = excluded.dm_summary_enabled,
            timezone = excluded.timezone,
            updated_at = datetime('now')`,
-        [userId, guildId, time, personalChannelId, dmEnabled ? 1 : 0, timezone]
+        [userId, guildId, time, personalChannelId, personalChannelId, dmEnabled ? 1 : 0, timezone]
       );
 
       const delivery = dmEnabled

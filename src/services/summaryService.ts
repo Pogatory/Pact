@@ -329,6 +329,60 @@ export async function buildDailySummaryMessage(
   return { embeds: [summaryEmbed, weeklyEmbed], files };
 }
 
+export interface SummaryPlacePayload {
+  content?: string;
+  embeds?: EmbedBuilder[];
+  files?: AttachmentBuilder[];
+  components?: any[];
+}
+
+/**
+ * Deliver a message to the same place as daily summaries: DM when enabled,
+ * otherwise the configured personal/summary channel or thread.
+ */
+export async function sendToSummaryPlace(
+  client: Client,
+  userSettings: any,
+  payload: SummaryPlacePayload,
+  channelContent?: string
+): Promise<boolean> {
+  const summaryChannelId = userSettings.personal_channel_id || userSettings.daily_summary_channel_id;
+  const dmEnabled = Boolean(
+    Number(userSettings.dm_summary_enabled) || userSettings.dm_summary_enabled === true
+  );
+
+  if (dmEnabled) {
+    try {
+      const user = await client.users.fetch(userSettings.user_id);
+      await user.send(payload);
+      return true;
+    } catch (dmError) {
+      console.error(`Failed to DM ${userSettings.user_id}:`, dmError);
+      if (!summaryChannelId) return false;
+    }
+  }
+
+  if (!summaryChannelId) return false;
+  const guild = client.guilds.cache.get(userSettings.guild_id);
+  if (!guild) return false;
+
+  let channel = guild.channels.cache.get(summaryChannelId);
+  if (!channel) {
+    try {
+      channel = (await guild.channels.fetch(summaryChannelId)) ?? undefined;
+    } catch {
+      channel = undefined;
+    }
+  }
+  if (!channel || !channel.isTextBased() || !('send' in channel)) return false;
+
+  await (channel as TextChannel).send({
+    ...(channelContent ? { content: channelContent } : {}),
+    ...payload,
+  });
+  return true;
+}
+
 /**
  * Generate and send daily summary for a user (two embed pages + weekly chart)
  */
@@ -339,43 +393,14 @@ export async function sendDailySummary(
 ): Promise<boolean> {
   try {
     const message = await buildDailySummaryMessage(userSettings, options);
-    const summaryChannelId = userSettings.personal_channel_id || userSettings.daily_summary_channel_id;
-
-    if (Boolean(Number(userSettings.dm_summary_enabled) || userSettings.dm_summary_enabled === true)) {
-      try {
-        const user = await client.users.fetch(userSettings.user_id);
-        await user.send({ embeds: message.embeds, files: message.files });
-        console.log(`📊 Sent daily summary to ${userSettings.user_id} via DM`);
-        return true;
-      } catch (dmError) {
-        console.error(`Failed to DM daily summary to ${userSettings.user_id}:`, dmError);
-        if (!summaryChannelId) return false;
-      }
-    }
-
-    if (!summaryChannelId) return false;
-    const guild = client.guilds.cache.get(userSettings.guild_id);
-    if (!guild) return false;
-
-    let channel = guild.channels.cache.get(summaryChannelId);
-    if (!channel) {
-      try {
-        const fetched = await guild.channels.fetch(summaryChannelId);
-        channel = fetched ?? undefined;
-      } catch {
-        channel = undefined;
-      }
-    }
-    if (!channel || !channel.isTextBased() || !('send' in channel)) return false;
-
-    await (channel as TextChannel).send({
-      content: `<@${userSettings.user_id}>`,
-      embeds: message.embeds,
-      files: message.files,
-    });
-
-    console.log(`📊 Sent daily summary to ${userSettings.user_id}`);
-    return true;
+    const sent = await sendToSummaryPlace(
+      client,
+      userSettings,
+      { embeds: message.embeds, files: message.files },
+      `<@${userSettings.user_id}>`
+    );
+    if (sent) console.log(`📊 Sent daily summary to ${userSettings.user_id}`);
+    return sent;
   } catch (error) {
     console.error('Error sending daily summary:', error);
     return false;

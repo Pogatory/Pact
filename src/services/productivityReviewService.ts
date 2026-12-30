@@ -11,10 +11,12 @@ import {
 import { getUserStatsData, round1, standardDeviation } from './statsService';
 import { renderDailyActivityChart } from './chartService';
 import { sendDirectMessage } from './accountabilityService';
+import { sendToSummaryPlace } from './summaryService';
 import {
+  buildPlanButtonRow,
   buildSelfRegulationFeedback,
-  getWeekStartKey,
-  getWeeklyPlan,
+  getLatestPlanBefore,
+  recordSelfRegulationPrompt,
 } from './selfRegulationService';
 
 type Trend = 'improved' | 'unchanged' | 'declined';
@@ -130,10 +132,20 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
               ? 'declined'
               : 'unchanged';
 
-        let selfRegulationFeedback = '';
-        if (isFeatureEnabled(guildId, 'selfRegulationEnabled')) {
-          const plan = await getWeeklyPlan(settings.user_id, guildId, getWeekStartKey(todayKey));
-          selfRegulationFeedback = buildSelfRegulationFeedback(plan, trend);
+        const selfRegEnabled = isFeatureEnabled(guildId, 'selfRegulationEnabled');
+        let selfRegulationField: { name: string; value: string; inline: boolean } | null = null;
+        let components: any[] = [];
+        if (selfRegEnabled) {
+          const previousPlan = await getLatestPlanBefore(settings.user_id, guildId, todayKey);
+          const feedback = buildSelfRegulationFeedback(previousPlan, trend);
+          selfRegulationField = {
+            name: 'STOP / START / CONTINUE',
+            value:
+              `${feedback}\n\nSet your next plan with the button below. Each section needs at least one element, or you will be pinged tomorrow.`
+                .slice(0, 1024),
+            inline: false,
+          };
+          components = [buildPlanButtonRow(guildId, todayKey)];
         }
 
         const statsFields = [
@@ -158,6 +170,8 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
             inline: false,
           },
         ];
+        const fields = selfRegulationField ? [...statsFields, selfRegulationField] : statsFields;
+        const mention = `<@${settings.user_id}>`;
 
         if (trend === 'improved') {
           const chart = renderDailyActivityChart(stats.dailySeries);
@@ -166,62 +180,83 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
             .setColor(0x57f287)
             .setTitle('Productivity improved')
             .setDescription(
-              `<@${settings.user_id}> your productivity improved over the last 7 days ` +
-                `(threshold: ${threshold.description}). Keep it up.` +
-                (selfRegulationFeedback ? `\n\n${selfRegulationFeedback}` : '')
+              `${mention} your productivity improved over the last 7 days ` +
+                `(threshold: ${threshold.description}). Keep it up.`
             )
-            .addFields(statsFields)
+            .addFields(fields)
             .setImage(`attachment://${filename}`)
             .setTimestamp();
 
-          try {
-            const user = await client.users.fetch(settings.user_id);
-            await user.send({
+          const sent = await sendToSummaryPlace(
+            client,
+            settings,
+            {
               embeds: [embed],
               files: [new AttachmentBuilder(chart, { name: filename })],
-            });
-          } catch (dmError) {
-            console.error(`Failed to DM productivity improvement to ${settings.user_id}:`, dmError);
-          }
+              components,
+            },
+            mention
+          );
+          if (!sent) console.error(`Failed to deliver productivity review to ${settings.user_id}`);
         } else if (trend === 'unchanged') {
           const embed = new EmbedBuilder()
             .setColor(0xfaa61a)
             .setTitle('Productivity relatively unchanged')
             .setDescription(
-              `<@${settings.user_id}> your productivity stayed within the neutral band over the last 7 days ` +
-                `(threshold: ${threshold.description}).` +
-                (selfRegulationFeedback ? `\n\n${selfRegulationFeedback}` : '')
+              `${mention} your productivity stayed within the neutral band over the last 7 days ` +
+                `(threshold: ${threshold.description}).`
             )
-            .addFields(statsFields)
+            .addFields(fields)
             .setTimestamp();
 
-          try {
-            const user = await client.users.fetch(settings.user_id);
-            await user.send({ embeds: [embed] });
-          } catch (dmError) {
-            console.error(`Failed to DM productivity update to ${settings.user_id}:`, dmError);
-          }
+          const sent = await sendToSummaryPlace(
+            client,
+            settings,
+            { embeds: [embed], components },
+            mention
+          );
+          if (!sent) console.error(`Failed to deliver productivity review to ${settings.user_id}`);
         } else {
+          const embed = new EmbedBuilder()
+            .setColor(0xed4245)
+            .setTitle('Productivity declined')
+            .setDescription(
+              `${mention} recent productivity declined compared with the previous week ` +
+                `(threshold: ${threshold.description}).\n` +
+                'Suggested action: start a lockdown with `/lockdown start duration:2h` and refocus on the next scheduled task.'
+            )
+            .addFields(fields)
+            .setTimestamp();
+
+          const sent = await sendToSummaryPlace(
+            client,
+            settings,
+            { embeds: [embed], components },
+            mention
+          );
+          if (!sent) console.error(`Failed to deliver productivity review to ${settings.user_id}`);
+
           const partners = await dbAll<{ partner_user_id: string }>(
             db,
             `SELECT DISTINCT partner_user_id FROM accountability_links
              WHERE user_id = ? AND status = 'accepted'`,
             [settings.user_id]
           );
-          const recipients = Array.from(
-            new Set([settings.user_id, ...partners.map(partner => partner.partner_user_id)])
-          );
-          const content =
-            `⚠️ Focus reminder for <@${settings.user_id}>: recent productivity has declined compared with the previous week (threshold: ${threshold.description}).\n` +
+          const partnerContent =
+            `⚠️ Focus reminder for ${mention}: recent productivity has declined compared with the previous week ` +
+            `(threshold: ${threshold.description}).\n` +
             `Focus minutes: ${prev7Minutes} -> ${last7Minutes}\n` +
             `Avg session: ${round1(prev7AvgSession)} -> ${round1(last7AvgSession)} min\n` +
             `Sessions: ${prev7Sessions} -> ${last7Sessions}\n` +
             `Active days: ${prev7ActiveDays} -> ${last7ActiveDays}\n` +
-            (selfRegulationFeedback ? `\n${selfRegulationFeedback}\n` : '') +
-            `\nSuggested action: start a lockdown with \`/lockdown start duration:2h\` and refocus on the next scheduled task.`;
-          for (const recipient of recipients) {
-            await sendDirectMessage(client, recipient, content);
+            `Suggested action: start a lockdown with \`/lockdown start duration:2h\` and refocus on the next scheduled task.`;
+          for (const partner of Array.from(new Set(partners.map(p => p.partner_user_id)))) {
+            await sendDirectMessage(client, partner, partnerContent);
           }
+        }
+
+        if (selfRegEnabled) {
+          await recordSelfRegulationPrompt(settings.user_id, guildId, todayKey);
         }
 
         await saveReviewDate();

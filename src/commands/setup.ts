@@ -19,9 +19,15 @@ export const data = new SlashCommandBuilder()
   .addChannelOption(option =>
     option
       .setName('log_channel')
-      .setDescription('Text channel for session logs and tracking')
-      .addChannelTypes(ChannelType.GuildText)
-      .setRequired(true)
+      .setDescription('Text channel or thread for session logs (leave empty to use current channel/thread)')
+      .addChannelTypes(
+        ChannelType.GuildText,
+        ChannelType.GuildAnnouncement,
+        ChannelType.AnnouncementThread,
+        ChannelType.PublicThread,
+        ChannelType.PrivateThread
+      )
+      .setRequired(false)
   )
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
@@ -36,7 +42,14 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     }
 
     const voiceChannel = interaction.options.getChannel('voice_channel', true);
-    const logChannel = interaction.options.getChannel('log_channel', true);
+    const logChannel = interaction.options.getChannel('log_channel') ?? interaction.channel;
+    if (!logChannel || !('id' in logChannel)) {
+      await interaction.reply({
+        content: '❌ Could not determine a log channel. Provide one or run `/setup` in a channel/thread.',
+        ephemeral: true,
+      });
+      return;
+    }
 
     const config = loadConfig();
 

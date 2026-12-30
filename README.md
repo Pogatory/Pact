@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 3.3.0
+**Version:** 3.4.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -18,9 +18,10 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - ⚖️ **Calendar Change Justifications**: Detects deleted/renamed/rescheduled Google tasks and asks users to explain changes with `/justify`
 - 📊 **Daily Focus Summaries**: Per-user daily summary in a personal channel or private DMs with completed, unfinished, and missed tasks plus calendar changes
 - 🗒️ **Fleeting Notes**: Personal notes with optional reminder dates; reminders are sent in DMs with clear/delay buttons; ID options support autocomplete/search
+- 🧑‍🤝‍🧑 **Server Names & Threads**: Uses server display names/nicknames with REST fallback, supports AI member lookup, and supports threads for summaries, notifications, AI chat, and session log channels
 - 🎯 **Custom Habit Tracker**: Toggleable per-user habit list with deadlines, streaks, optional proof-image verification, deterministic 5-minute grace, editing, and completion/removal by ID or name
-- 📈 **Weekly Productivity Reviews**: Once per week (not daily), classifies productivity as improved / relatively unchanged / declined using configurable percentage or standard-deviation thresholds, with a graph for improvements
-- 📝 **Weekly STOP / START / CONTINUE**: Self-regulation plan command with required items in every section, Monday prompt + next-day ping when missing, and feedback in weekly reviews
+- 📈 **Weekly Productivity Reviews**: Once per week (not daily), delivered in the same place as the daily summary, classifies productivity as improved / relatively unchanged / declined using configurable percentage or standard-deviation thresholds, with a graph for improvements
+- 📝 **Weekly STOP / START / CONTINUE**: Included directly in the weekly productivity review with a button + form; requires at least one item per section, pings the next day if missing, and feeds back into the next review
 - ⚙️ **Config Command**: `/config` lets admins view and edit `config.json` AI, reminder, and session-policy settings in Discord
 - 🚩 **Feature Flags Command**: `/feature-flags` lists and toggles server features (voice reminders, justifications, weekly productivity reviews, self-regulation)
 - 🤝 **Accountability Partners**: Mutual partner links approved in DMs, with configurable completion-rate, not-started, and habit-missed alerts
@@ -56,8 +57,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - `/habits list` - View habits, streaks, consecutive misses, and today's status
 - `/habits complete [id:<n>] [name:<text>] [proof:<image>]` - Complete a habit today; optional proof can be checked by the decision model
 - `/habits remove [id:<n>] [name:<text>]` - Remove a habit by ID or name
-- `/weekly plan stop:<text> start:<text> continue:<text>` - Set this week's STOP / START / CONTINUE plan; each section needs at least one element (separate multiple items with commas or semicolons)
-- `/weekly show` - Show this week's plan
+Weekly productivity reviews include a **Set STOP / START / CONTINUE** button that opens a form. Each section needs at least one element (separate multiple items with commas, semicolons, or newlines); missing plans trigger a next-day ping in the same place as the daily summary. There is no separate `/weekly` command.
 
 Habit ID options support Discord autocomplete search (`#id • name`). Late completions use deterministic local time (deadline + 5 minutes). Missing a day subtracts 1 from the streak on the first failure; a second consecutive failure resets the streak to 0.
 
@@ -76,13 +76,13 @@ Habit ID options support Discord autocomplete search (`#id • name`). Late comp
 ### Personal Settings
 
 - `/settings timezone [timezone:<IANA>] [reset:<true|false>]` - Show or set your timezone (defaults to UTC)
-- `/settings channel channel:#channel` - Set the text channel for personal reminders, summaries, and notifications
-- `/settings summary [time:<HH:MM>] [timezone:<IANA>] [dm:<true|false>]` - Show or configure your daily summary time and delivery
+- `/settings channel [channel:#channel-or-thread]` - Set the text channel **or thread** for personal reminders, summaries, and notifications (leave empty to use the current channel/thread)
+- `/settings summary [time:<HH:MM>] [timezone:<IANA>] [dm:<true|false>] [channel:#channel-or-thread]` - Show or configure your daily summary time, delivery, and channel/thread
 - `/settings productivity [mode:<percent|stdev>] [percent:<n>] [stdev_multiplier:<n>]` - Configure weekly productivity thresholds (default ±10%)
 
 ### Setup & Administration (Admin only)
 
-- `/setup voice_channel:#channel log_channel:#channel` - Configure the voice and log channels for this server
+- `/setup voice_channel:#voice [log_channel:#channel-or-thread]` - Configure the focus voice channel and the session log channel/thread (log defaults to the current channel/thread; the focus channel itself must be a voice channel because threads cannot hold voice)
 - `/calendar add|remove|list|auth` - Manage Google Calendar integration
 - `/notion connect|disconnect|list` - Connect a read-only Notion database as a user's task source
   - `/notion connect database_id:<id-or-url> [label] [date_property] [title_property]`
@@ -192,22 +192,23 @@ Sessions shorter than **10 minutes** or longer than **5 hours** are deleted and 
 
 ### Weekly Productivity Reviews & Self-Regulation
 
-Once every 7 days at the user's summary time (or 20:00 local), the bot compares the last 7 days with the previous 7 days:
+Once every 7 days at the user's summary time (or 20:00 local), the bot compares the last 7 days with the previous 7 days and delivers the review in the **same place as the daily summary** (private DMs when enabled, otherwise the configured channel or thread):
 
 - Metrics include total focus minutes, average session length, session count, and active days
 - Classification uses total focus-minute change vs. a neutral band:
   - **Percent mode (default):** ±10% of the average weekly total focus minutes, configurable with `/settings productivity`
   - **Stdev mode:** `stdev_multiplier × standard deviation` of daily focus minutes across the 14-day window
-- **Improved** → green DM with a 14-day graph
-- **Relatively unchanged** → amber DM for changes within the neutral band
-- **Declined** → focus reminder and lockdown suggestion sent to the user and accountability partners
-- Self-regulation feedback is included when STOP / START / CONTINUE is enabled and a plan exists
+- **Improved** → green review with a 14-day graph
+- **Relatively unchanged** → amber review for changes within the neutral band
+- **Declined** → red review with focus reminder/lockdown suggestion for the user, plus a focus reminder to accountability partners
+- Previous STOP / START / CONTINUE plans are reviewed with reflection questions, especially after a decline
 
-**STOP / START / CONTINUE:**
-- `/weekly plan` requires at least one element in each section; missing sections are rejected
-- The bot DMs a reminder on Monday if the week's plan is missing and pings again the next day if it is still missing
-- Weekly reviews include the plan and reflection questions, especially after a decline
+**STOP / START / CONTINUE (inside the weekly review):**
+- The weekly review contains a **Set STOP / START / CONTINUE** button that opens a form pre-filled with the previous plan
+- Each of STOP, START, and CONTINUE requires at least one element; incomplete submissions are rejected
+- If no plan is submitted by the next day, the bot pings the user in the same place as the daily summary, with the same button
 - Toggleable with `/feature-flags feature:STOP/START/CONTINUE`
+- No separate `/weekly` command is needed
 
 ### Accountability & Lockdown
 
@@ -223,7 +224,7 @@ Once every 7 days at the user's summary time (or 20:00 local), the bot compares 
 
 Ping the bot in any channel or thread. It reads recent channel history and image attachments from the trigger message.
 
-**AI task tools:** `add_fleeting_note`, `list_fleeting_notes`, `clear_fleeting_notes`, `update_fleeting_note`, `get_productivity_insights`, `get_focus_progress`, `get_today_calendar_tasks`, `get_upcoming_calendar_tasks`, `get_daily_summary`, `get_habit_insights`, `get_accountability_status`, `clear_session_data` (deletes the user's sessions/breaks/reminders, optionally within a date range; full clears also reset weekly review state), `add_habit`, `list_habits`, `complete_habit`, `remove_habit`. All tools are user-scoped.
+**AI task tools:** `add_fleeting_note`, `list_fleeting_notes`, `clear_fleeting_notes`, `update_fleeting_note`, `get_productivity_insights`, `get_focus_progress`, `get_today_calendar_tasks`, `get_upcoming_calendar_tasks`, `get_daily_summary`, `get_habit_insights`, `find_server_members` (look up server display names/usernames/IDs), `get_accountability_status` (includes partner display names), `clear_session_data` (deletes the user's sessions/breaks/reminders, optionally within a date range; full clears also reset weekly review state), `add_habit`, `list_habits`, `complete_habit`, `remove_habit`. All tools are user-scoped.
 
 - The bot reads this README as documentation context
 - Chat history is read on demand from Discord, not stored
@@ -248,6 +249,15 @@ For each linked calendar the bot checks today's events every minute (user timezo
 4. In Discord: `/notion connect database_id:<id-or-url> [label]`
 
 The bot auto-detects the title and date properties (override with `date_property` / `title_property`), queries pages read-only, and uses them as the user's tracked tasks for session linking, `/session task`, `/progress`, daily summaries, accountability, heatmaps, and AI calendar tools. Use `/notion disconnect` to fall back to Google Calendar.
+
+### Server Names & Threads
+
+- Pact resolves Discord **server display names / nicknames** (with REST fallback when a member is not cached) for session logs, session commands, `/stats`, mentions in AI chat, and accountability partner names. The AI can also search server members by name or ID with `find_server_members`.
+- If names show as global usernames or "Unknown", enable **Server Members Intent** in the Discord Developer Portal (and make sure the bot has View Channels/Read Message History where needed).
+- **Threads:**
+  - The AI chatbot works in threads (it joins the thread when pinged).
+  - Daily summaries, personal reminders, and session log channels can be configured to a thread via `/settings channel`, `/settings summary channel`, or `/setup log_channel`; leaving the channel option empty uses the current channel/thread (run the command inside the thread).
+  - `/session` commands work in threads, but the **focus voice channel** must be a voice channel — Discord threads are text-only, so a voice channel cannot be a thread.
 
 ### Environment Variables
 
@@ -309,7 +319,7 @@ src/
 │   ├── accountability.ts, calendar.ts, config.ts, feature-flags.ts,
 │   ├── habits.ts, help.ts, justify.ts, lockdown.ts, notes.ts,
 │   ├── notion.ts, progress.ts, server-info.ts, session.ts, settings.ts,
-│   ├── setup.ts, stats.ts, weekly.ts
+│   ├── setup.ts, stats.ts
 ├── events/                # interactionCreate, messageCreate, ready, voiceStateUpdate
 ├── database/              # db.ts, queries.ts, helpers.ts
 ├── services/
@@ -321,7 +331,8 @@ src/
 │   ├── summaryService.ts, taskService.ts
 ├── types/                 # index.ts, calendar.ts
 ├── utils/                 # config, errorLogger, featureFlags, lateDetection,
-│                          # setupCalendar, taskUtils, timeParsing, timeUtils, timezone
+│                          # setupCalendar, taskUtils, timeParsing, timeUtils,
+│                          # timezone, userNames
 ├── deploy-commands.ts
 └── index.ts
 archive/                   # Preserved token/gacha + daily habit submission code

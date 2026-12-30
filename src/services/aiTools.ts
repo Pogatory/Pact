@@ -1,5 +1,7 @@
+import { Client } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
+import { resolveDisplayName } from '../utils/userNames';
 import { formatNoteDateTime, parseUserDateTime } from '../utils/timeParsing';
 import { addDaysToDateKey, getDateKeyInTimeZone, getDayBoundsInTimeZone, getUserTimeZone, zonedDateTimeToUtcForDateKey } from '../utils/timezone';
 import { buildDailySummaryEmbed } from './summaryService';
@@ -21,6 +23,7 @@ import {
 export interface AiToolContext {
   userId: string;
   guildId: string;
+  client?: Client;
 }
 
 export function getAiToolDefinitions(): any[] {
@@ -158,6 +161,20 @@ export function getAiToolDefinitions(): any[] {
         name: 'get_habit_insights',
         description: 'Get the current user\'s custom habit performance over the last 30 days, with streaks, misses, and on-time rates.',
         parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'find_server_members',
+        description: 'Search members in the current Discord server by display name, username, or user ID. Use this to identify who a mentioned name/ID belongs to in this server.',
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Optional name, username, nickname, or user ID to search for' },
+            limit: { type: 'integer', description: 'Maximum results (1-25, default 10)' },
+          },
+        },
       },
     },
     {
@@ -664,6 +681,43 @@ export async function executeAiTool(
       });
     }
 
+    if (name === 'find_server_members') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      if (!context.client) return JSON.stringify({ error: 'Discord client unavailable' });
+      const guild = context.client.guilds.cache.get(guildId);
+      if (!guild) return JSON.stringify({ error: 'Server not found' });
+      const query = typeof args?.query === 'string' ? args.query.trim() : '';
+      const limit = Math.min(25, Math.max(1, Number.isFinite(Number(args?.limit)) ? Math.floor(Number(args.limit)) : 10));
+      const members = new Map<string, any>();
+      if (query && /^\d{15,25}$/.test(query)) {
+        const member = await guild.members.fetch(query).catch(() => null);
+        if (member) members.set(member.id, member);
+      } else if (query) {
+        const results = await guild.members.search({ query, limit }).catch(() => null);
+        for (const member of results?.values?.() ?? []) members.set(member.id, member);
+        for (const member of guild.members.cache.values()) {
+          if (members.size >= limit) break;
+          const haystack = `${member.displayName} ${member.user.username} ${member.user.globalName ?? ''} ${member.nickname ?? ''}`.toLowerCase();
+          if (haystack.includes(query.toLowerCase())) members.set(member.id, member);
+        }
+      } else {
+        for (const member of guild.members.cache.values()) {
+          if (members.size >= limit) break;
+          members.set(member.id, member);
+        }
+      }
+      return JSON.stringify({
+        guild: guild.name,
+        members: Array.from(members.values()).slice(0, limit).map(member => ({
+          id: member.id,
+          displayName: member.displayName,
+          username: member.user.username,
+          nickname: member.nickname ?? null,
+          bot: member.user.bot,
+        })),
+      });
+    }
+
     if (name === 'get_accountability_status') {
       if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
       const settings = await getAccountabilitySettings(userId, guildId);
@@ -678,6 +732,19 @@ export async function executeAiTool(
          ORDER BY id DESC`,
         [guildId, userId, userId]
       );
+      const partners = [];
+      for (const link of links) {
+        const partnerUserId = link.user_id === userId ? link.partner_user_id : link.user_id;
+        const partnerName = context.client
+          ? await resolveDisplayName(context.client, guildId, partnerUserId)
+          : null;
+        partners.push({
+          partnerUserId,
+          partnerName,
+          direction: link.user_id === userId ? 'outgoing' : 'incoming',
+          status: link.status,
+        });
+      }
       return JSON.stringify({
         configured: true,
         enabled: settings.enabled,
@@ -691,11 +758,7 @@ export async function executeAiTool(
         },
         lockdownActive: isLockdownActive(settings),
         lockdownUntil: settings.lockdownUntil,
-        partners: links.map(link => ({
-          partnerUserId: link.user_id === userId ? link.partner_user_id : link.user_id,
-          direction: link.user_id === userId ? 'outgoing' : 'incoming',
-          status: link.status,
-        })),
+        partners,
       });
     }
 

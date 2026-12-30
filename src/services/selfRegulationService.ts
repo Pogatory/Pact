@@ -1,16 +1,24 @@
-import { Client } from 'discord.js';
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonInteraction,
+  ButtonStyle,
+  Client,
+  ModalBuilder,
+  ModalSubmitInteraction,
+  TextInputBuilder,
+  TextInputStyle,
+} from 'discord.js';
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
 import { isFeatureEnabled } from '../utils/featureFlags';
 import {
-  addDaysToDateKey,
   getDateKeyInTimeZone,
   getMinutesOfDayInTimeZone,
-  getTimeZoneParts,
   normalizeHHMM,
   resolveTimeZone,
 } from '../utils/timezone';
-import { sendDirectMessage } from './accountabilityService';
+import { sendToSummaryPlace } from './summaryService';
 
 export interface WeeklyPlan {
   weekStart: string;
@@ -32,12 +40,6 @@ export function parsePlanItems(raw: string): string[] {
   );
 }
 
-export function getWeekStartKey(dateKey: string): string {
-  const [y, m, d] = dateKey.split('-').map(Number);
-  const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0 Sun..6 Sat
-  return addDaysToDateKey(dateKey, -((weekday + 6) % 7)); // Monday
-}
-
 function parseStoredItems(value: string | null | undefined): string[] {
   try {
     const parsed = JSON.parse(value || '[]');
@@ -54,16 +56,37 @@ export function isPlanComplete(plan: WeeklyPlan | null): boolean {
 export async function getWeeklyPlan(
   userId: string,
   guildId: string,
-  weekStart: string
+  planDate: string
 ): Promise<WeeklyPlan | null> {
   const row = await dbGet<any>(
     getDb(),
     'SELECT * FROM weekly_self_regulation WHERE user_id = ? AND guild_id = ? AND week_start = ?',
-    [userId, guildId, weekStart]
+    [userId, guildId, planDate]
   );
   if (!row) return null;
   return {
-    weekStart,
+    weekStart: planDate,
+    stop: parseStoredItems(row.stop_items),
+    start: parseStoredItems(row.start_items),
+    continue: parseStoredItems(row.continue_items),
+  };
+}
+
+export async function getLatestPlanBefore(
+  userId: string,
+  guildId: string,
+  beforeDateKey: string
+): Promise<WeeklyPlan | null> {
+  const row = await dbGet<any>(
+    getDb(),
+    `SELECT * FROM weekly_self_regulation
+     WHERE user_id = ? AND guild_id = ? AND week_start < ?
+     ORDER BY week_start DESC LIMIT 1`,
+    [userId, guildId, beforeDateKey]
+  );
+  if (!row) return null;
+  return {
+    weekStart: row.week_start,
     stop: parseStoredItems(row.stop_items),
     start: parseStoredItems(row.start_items),
     continue: parseStoredItems(row.continue_items),
@@ -73,7 +96,7 @@ export async function getWeeklyPlan(
 export async function saveWeeklyPlan(
   userId: string,
   guildId: string,
-  weekStart: string,
+  planDate: string,
   stop: string[],
   start: string[],
   continueItems: string[]
@@ -81,8 +104,9 @@ export async function saveWeeklyPlan(
   if (stop.length === 0 || start.length === 0 || continueItems.length === 0) {
     throw new Error('STOP, START, and CONTINUE each need at least one element.');
   }
+  const db = getDb();
   await dbRun(
-    getDb(),
+    db,
     `INSERT INTO weekly_self_regulation
        (user_id, guild_id, week_start, stop_items, start_items, continue_items, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
@@ -94,12 +118,133 @@ export async function saveWeeklyPlan(
     [
       userId,
       guildId,
-      weekStart,
+      planDate,
       JSON.stringify(stop),
       JSON.stringify(start),
       JSON.stringify(continueItems),
     ]
   );
+  await dbRun(
+    db,
+    'UPDATE self_regulation_prompts SET pinged = 1 WHERE user_id = ? AND guild_id = ? AND week_start = ?',
+    [userId, guildId, planDate]
+  );
+}
+
+export async function recordSelfRegulationPrompt(
+  userId: string,
+  guildId: string,
+  planDate: string
+): Promise<void> {
+  await dbRun(
+    getDb(),
+    `INSERT INTO self_regulation_prompts (user_id, guild_id, week_start, prompted_at, pinged)
+     VALUES (?, ?, ?, ?, 0)
+     ON CONFLICT(user_id, guild_id, week_start) DO UPDATE SET
+       prompted_at = excluded.prompted_at,
+       pinged = 0`,
+    [userId, guildId, planDate, planDate]
+  );
+}
+
+export function buildPlanButtonRow(guildId: string, planDate: string): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`weekly_plan:${guildId}:${planDate}`)
+      .setLabel('Set STOP / START / CONTINUE')
+      .setStyle(ButtonStyle.Primary)
+  );
+}
+
+export function buildPlanModal(
+  guildId: string,
+  planDate: string,
+  existingPlan?: WeeklyPlan | null
+): ModalBuilder {
+  const modal = new ModalBuilder()
+    .setCustomId(`weekly_plan_modal:${guildId}:${planDate}`)
+    .setTitle('Weekly STOP / START / CONTINUE');
+
+  const field = (
+    id: string,
+    label: string,
+    placeholder: string,
+    value?: string[]
+  ): ActionRowBuilder<TextInputBuilder> => {
+    const input = new TextInputBuilder()
+      .setCustomId(id)
+      .setLabel(label)
+      .setPlaceholder(placeholder)
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(true)
+      .setMaxLength(500);
+    if (value && value.length > 0) input.setValue(value.join('; ').slice(0, 500));
+    return new ActionRowBuilder<TextInputBuilder>().addComponents(input);
+  };
+
+  modal.addComponents(
+    field('stop', 'STOP (what to stop doing)', 'e.g. late-night scrolling; skipping breaks', existingPlan?.stop),
+    field('start', 'START (what to start doing)', 'e.g. start with the hardest task', existingPlan?.start),
+    field('continue', 'CONTINUE (what to keep doing)', 'e.g. daily 2h focus block', existingPlan?.continue)
+  );
+  return modal;
+}
+
+export async function handleWeeklyPlanButton(interaction: ButtonInteraction): Promise<void> {
+  try {
+    const [, guildId, planDate] = interaction.customId.split(':');
+    if (!guildId || !planDate || !/^\d{4}-\d{2}-\d{2}$/.test(planDate)) {
+      await interaction.reply({ content: '❌ Invalid weekly review reference.', ephemeral: true });
+      return;
+    }
+    const existing = await getWeeklyPlan(interaction.user.id, guildId, planDate);
+    await interaction.showModal(buildPlanModal(guildId, planDate, existing));
+  } catch (error) {
+    console.error('Error opening weekly plan modal:', error);
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({ content: '❌ Could not open the STOP / START / CONTINUE form.', ephemeral: true }).catch(() => undefined);
+    }
+  }
+}
+
+export async function handleWeeklyPlanModal(interaction: ModalSubmitInteraction): Promise<void> {
+  try {
+    const [, guildId, planDate] = interaction.customId.split(':');
+    if (!guildId || !planDate || !/^\d{4}-\d{2}-\d{2}$/.test(planDate)) {
+      await interaction.reply({ content: '❌ Invalid weekly plan submission.', ephemeral: true });
+      return;
+    }
+    const stop = parsePlanItems(interaction.fields.getTextInputValue('stop'));
+    const start = parsePlanItems(interaction.fields.getTextInputValue('start'));
+    const continueItems = parsePlanItems(interaction.fields.getTextInputValue('continue'));
+    const missing = [
+      stop.length === 0 ? 'STOP' : null,
+      start.length === 0 ? 'START' : null,
+      continueItems.length === 0 ? 'CONTINUE' : null,
+    ].filter(Boolean);
+    if (missing.length > 0) {
+      await interaction.reply({
+        content: `❌ Each section needs at least one element. Missing: ${missing.join(', ')}.`,
+        ephemeral: true,
+      });
+      return;
+    }
+
+    await saveWeeklyPlan(interaction.user.id, guildId, planDate, stop, start, continueItems);
+    await interaction.reply({
+      content:
+        `✅ STOP / START / CONTINUE saved for ${planDate}:\n` +
+        `🛑 STOP: ${stop.join('; ')}\n` +
+        `▶️ START: ${start.join('; ')}\n` +
+        `🔁 CONTINUE: ${continueItems.join('; ')}`,
+      ephemeral: true,
+    });
+  } catch (error) {
+    console.error('Error saving weekly plan:', error);
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({ content: '❌ Could not save your STOP / START / CONTINUE plan.', ephemeral: true }).catch(() => undefined);
+    }
+  }
 }
 
 export function buildSelfRegulationFeedback(
@@ -107,7 +252,7 @@ export function buildSelfRegulationFeedback(
   trend: 'improved' | 'unchanged' | 'declined'
 ): string {
   if (!isPlanComplete(plan)) {
-    return 'You have not set a STOP / START / CONTINUE plan for this week yet. Use `/weekly plan` so future reviews can check in on your self-regulation.';
+    return 'No STOP / START / CONTINUE plan was recorded for the last period. Set one below to guide the next week.';
   }
   const planLines =
     `STOP: ${plan!.stop.join('; ')}\n` +
@@ -115,33 +260,20 @@ export function buildSelfRegulationFeedback(
     `CONTINUE: ${plan!.continue.join('; ')}`;
   if (trend === 'declined') {
     return (
-      `Your plan for this week:\n${planLines}\n\n` +
-      'Productivity went down this week. Did you manage to avoid your STOP items? Did you follow through on your START items? Which one was hardest to keep up?'
+      `Your last plan:\n${planLines}\n\n` +
+      'Productivity went down this period. Did you manage to avoid your STOP items? Did you follow through on your START items? Which one was hardest to keep up?'
     );
   }
   if (trend === 'unchanged') {
     return (
-      `Your plan for this week:\n${planLines}\n\n` +
+      `Your last plan:\n${planLines}\n\n` +
       'Productivity stayed steady. Which STOP / START / CONTINUE items helped you stay consistent, and what could you adjust next week?'
     );
   }
   return (
-    `Your plan for this week:\n${planLines}\n\n` +
+    `Your last plan:\n${planLines}\n\n` +
     'Nice improvement. Which of your STOP / START / CONTINUE items do you think contributed the most?'
   );
-}
-
-async function sendPing(client: Client, settings: any, userId: string, guildId: string, content: string): Promise<void> {
-  const channelId = settings.personal_channel_id || settings.daily_summary_channel_id;
-  if (channelId) {
-    const guild = client.guilds.cache.get(guildId);
-    const channel = guild?.channels.cache.get(channelId) as any;
-    if (channel?.isTextBased?.() && typeof channel.send === 'function') {
-      await channel.send({ content }).catch(() => undefined);
-      return;
-    }
-  }
-  await sendDirectMessage(client, userId, content);
 }
 
 export function startSelfRegulationScheduler(client: Client): void {
@@ -162,67 +294,59 @@ async function checkSelfRegulationPrompts(client: Client): Promise<void> {
   try {
     const db = getDb();
     const now = new Date();
-    const users = await dbAll<any>(db, 'SELECT * FROM user_settings');
+    const prompts = await dbAll<any>(db, 'SELECT * FROM self_regulation_prompts WHERE pinged = 0');
 
-    for (const settings of users) {
+    for (const prompt of prompts) {
       try {
-        const userId = settings.user_id as string;
-        const guildId = settings.guild_id as string;
+        const userId = prompt.user_id as string;
+        const guildId = prompt.guild_id as string;
+        const planDate = String(prompt.week_start);
         if (!userId || !guildId) continue;
         if (!isFeatureEnabled(guildId, 'selfRegulationEnabled')) continue;
 
+        const plan = await getWeeklyPlan(userId, guildId, planDate);
+        if (isPlanComplete(plan)) {
+          await dbRun(
+            db,
+            'UPDATE self_regulation_prompts SET pinged = 1 WHERE user_id = ? AND guild_id = ? AND week_start = ?',
+            [userId, guildId, planDate]
+          );
+          continue;
+        }
+
+        const settings = await dbGet<any>(
+          db,
+          'SELECT * FROM user_settings WHERE user_id = ? AND guild_id = ?',
+          [userId, guildId]
+        );
+        if (!settings) continue;
+
         const timezone = resolveTimeZone(settings.timezone);
         const dateKey = getDateKeyInTimeZone(now, timezone);
+        if (dateKey <= String(prompt.prompted_at)) continue;
+
         const checkTime = normalizeHHMM(settings.daily_summary_time) ?? '09:00';
         const [h, m] = checkTime.split(':').map(Number);
         if (getMinutesOfDayInTimeZone(now, timezone) < h * 60 + m) continue;
 
-        const weekStart = getWeekStartKey(dateKey);
-        const plan = await getWeeklyPlan(userId, guildId, weekStart);
-        if (isPlanComplete(plan)) continue;
-
-        const weekday = getTimeZoneParts(now, timezone).weekday;
-        const prompt = await dbGet<any>(
-          db,
-          'SELECT * FROM self_regulation_prompts WHERE user_id = ? AND guild_id = ? AND week_start = ?',
-          [userId, guildId, weekStart]
+        await sendToSummaryPlace(
+          client,
+          settings,
+          {
+            content:
+              `⏰ <@${userId}> You still haven't set your STOP / START / CONTINUE plan. ` +
+              'Use the button below; each section needs at least one element.',
+            components: [buildPlanButtonRow(guildId, planDate)],
+          },
+          `⏰ <@${userId}> You still haven't set your STOP / START / CONTINUE plan. Use the button below; each section needs at least one element.`
         );
-
-        if (weekday === 1) {
-          // Monday: ask for the week's plan once.
-          if (!prompt) {
-            await sendPing(
-              client,
-              settings,
-              userId,
-              guildId,
-              `<@${userId}> New week, new plan: set your STOP / START / CONTINUE items with \`/weekly plan\`. Each section needs at least one element.`
-            );
-            await dbRun(
-              db,
-              `INSERT OR IGNORE INTO self_regulation_prompts
-                 (user_id, guild_id, week_start, prompted_at, pinged)
-               VALUES (?, ?, ?, ?, 0)`,
-              [userId, guildId, weekStart, dateKey]
-            );
-          }
-        } else if (prompt && !Number(prompt.pinged) && dateKey > String(prompt.prompted_at)) {
-          // Next day after the prompt: ping if the plan is still missing.
-          await sendPing(
-            client,
-            settings,
-            userId,
-            guildId,
-            `⏰ <@${userId}> You still haven't set your STOP / START / CONTINUE plan for this week. Use \`/weekly plan\` with at least one element in each section.`
-          );
-          await dbRun(
-            db,
-            'UPDATE self_regulation_prompts SET pinged = 1 WHERE user_id = ? AND guild_id = ? AND week_start = ?',
-            [userId, guildId, weekStart]
-          );
-        }
+        await dbRun(
+          db,
+          'UPDATE self_regulation_prompts SET pinged = 1 WHERE user_id = ? AND guild_id = ? AND week_start = ?',
+          [userId, guildId, planDate]
+        );
       } catch (error) {
-        console.error(`Error checking self-regulation for ${settings.user_id}:`, error);
+        console.error(`Error checking self-regulation prompt for ${prompt.user_id}:`, error);
       }
     }
   } catch (error) {

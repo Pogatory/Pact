@@ -207,7 +207,7 @@ async function processMessage(
       apiKey,
       config,
       messages: chatMessages,
-      toolContext: { userId: message.author.id, guildId: message.guildId ?? '' },
+      toolContext: { userId: message.author.id, guildId: message.guildId ?? '', client: message.client },
     });
 
     // Never send the model's "(no response)" placeholder to the channel.

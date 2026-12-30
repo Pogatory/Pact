@@ -247,7 +247,7 @@ function createTables(): void {
       )
     `);
 
-    // Tracks the Monday reminder and Tuesday ping for missing weekly plans
+    // Tracks weekly review prompts and next-day pings for missing plans
     db.run(`
       CREATE TABLE IF NOT EXISTS self_regulation_prompts (
         user_id TEXT NOT NULL,

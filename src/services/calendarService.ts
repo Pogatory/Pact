@@ -253,7 +253,15 @@ async function sendJustificationRequest(
     const guild = client.guilds.cache.get(guildId);
     if (!guild) return;
 
-    const channel = guild.channels.cache.get(userSettings.personal_channel_id) as TextChannel;
+    let channel = guild.channels.cache.get(userSettings.personal_channel_id) as TextChannel | undefined;
+    if (!channel) {
+      try {
+        const fetched = await guild.channels.fetch(userSettings.personal_channel_id);
+        if (fetched?.isTextBased() && 'send' in fetched) channel = fetched as TextChannel;
+      } catch {
+        channel = undefined;
+      }
+    }
     if (!channel) return;
 
     // Build change description
