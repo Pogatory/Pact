@@ -5,11 +5,30 @@ import { OAuth2Client } from 'google-auth-library';
 
 const SCOPES = ['https://www.googleapis.com/auth/calendar.readonly'];
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
-const TOKEN_PATH = path.join(PROJECT_ROOT, 'token.json');
-const CREDENTIALS_PATH = path.join(PROJECT_ROOT, 'credentials.json');
+const TOKEN_PATH = process.env.GOOGLE_TOKEN_PATH || path.join(PROJECT_ROOT, 'token.json');
+const CREDENTIALS_PATH = process.env.GOOGLE_CREDENTIALS_PATH || path.join(PROJECT_ROOT, 'credentials.json');
 
 let oauth2Client: OAuth2Client | null = null;
 let calendarClient: calendar_v3.Calendar | null = null;
+
+function loadCredentials(): { client_id: string; client_secret: string; redirect_uris: string[] } {
+  if (!fs.existsSync(CREDENTIALS_PATH)) {
+    throw new Error(
+      `❌ Google OAuth credentials not found at ${CREDENTIALS_PATH}. Download OAuth2 credentials from Google Cloud Console.`
+    );
+  }
+  const credentials = JSON.parse(fs.readFileSync(CREDENTIALS_PATH, 'utf-8'));
+  const config = credentials.installed || credentials.web;
+  if (!config?.client_id || !config?.client_secret || !config?.redirect_uris?.length) {
+    throw new Error('Invalid Google OAuth credentials file (expected installed or web client).');
+  }
+  return config;
+}
+
+function createOAuthClient(): OAuth2Client {
+  const { client_id, client_secret, redirect_uris } = loadCredentials();
+  return new google.auth.OAuth2(client_id, client_secret, redirect_uris[0]);
+}
 
 /**
  * Load or create OAuth2 client for Google Calendar API
@@ -17,37 +36,25 @@ let calendarClient: calendar_v3.Calendar | null = null;
 export async function getAuthClient(): Promise<OAuth2Client> {
   if (oauth2Client) return oauth2Client;
 
-  // Load client secrets
-  if (!fs.existsSync(CREDENTIALS_PATH)) {
+  const client = createOAuthClient();
+  if (!fs.existsSync(TOKEN_PATH)) {
     throw new Error(
-      '❌ credentials.json not found. Please download OAuth2 credentials from Google Cloud Console.'
+      `❌ Google token not found at ${TOKEN_PATH}. Run the authorization flow first (\`npm run setup:calendar\`).`
     );
   }
 
-  const credentials = JSON.parse(fs.readFileSync(CREDENTIALS_PATH, 'utf-8'));
-  const { client_secret, client_id, redirect_uris } = credentials.installed || credentials.web;
+  client.setCredentials(JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf-8')));
+  // Persist refreshed tokens so the bot keeps working across restarts
+  client.on('tokens', (newTokens) => {
+    try {
+      const existing = fs.existsSync(TOKEN_PATH) ? JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf-8')) : {};
+      fs.writeFileSync(TOKEN_PATH, JSON.stringify({ ...existing, ...newTokens }));
+    } catch (error) {
+      console.error('Failed to persist refreshed Google token:', error);
+    }
+  });
 
-  oauth2Client = new google.auth.OAuth2(client_id, client_secret, redirect_uris[0]);
-
-  // Check if we have a token
-  if (fs.existsSync(TOKEN_PATH)) {
-    const token = JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf-8'));
-    oauth2Client.setCredentials(token);
-    // Persist refreshed tokens so the bot keeps working across restarts
-    oauth2Client.on('tokens', (newTokens) => {
-      try {
-        const existing = fs.existsSync(TOKEN_PATH) ? JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf-8')) : {};
-        fs.writeFileSync(TOKEN_PATH, JSON.stringify({ ...existing, ...newTokens }));
-      } catch (error) {
-        console.error('Failed to persist refreshed Google token:', error);
-      }
-    });
-  } else {
-    throw new Error(
-      '❌ token.json not found. Run the authorization flow first to generate a token.'
-    );
-  }
-
+  oauth2Client = client;
   return oauth2Client;
 }
 
@@ -55,14 +62,7 @@ export async function getAuthClient(): Promise<OAuth2Client> {
  * Generate authorization URL for OAuth flow
  */
 export function getAuthUrl(): string {
-  if (!fs.existsSync(CREDENTIALS_PATH)) {
-    throw new Error('credentials.json not found');
-  }
-
-  const credentials = JSON.parse(fs.readFileSync(CREDENTIALS_PATH, 'utf-8'));
-  const { client_secret, client_id, redirect_uris } = credentials.installed || credentials.web;
-  const tempClient = new google.auth.OAuth2(client_id, client_secret, redirect_uris[0]);
-
+  const tempClient = createOAuthClient();
   return tempClient.generateAuthUrl({
     access_type: 'offline',
     scope: SCOPES,
@@ -73,10 +73,7 @@ export function getAuthUrl(): string {
  * Exchange authorization code for tokens
  */
 export async function getTokenFromCode(code: string): Promise<void> {
-  const credentials = JSON.parse(fs.readFileSync(CREDENTIALS_PATH, 'utf-8'));
-  const { client_secret, client_id, redirect_uris } = credentials.installed || credentials.web;
-  const tempClient = new google.auth.OAuth2(client_id, client_secret, redirect_uris[0]);
-
+  const tempClient = createOAuthClient();
   const { tokens } = await tempClient.getToken(code);
   fs.writeFileSync(TOKEN_PATH, JSON.stringify(tokens));
   oauth2Client = null;

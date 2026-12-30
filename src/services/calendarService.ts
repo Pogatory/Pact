@@ -7,6 +7,7 @@ import { randomUUID } from 'crypto';
 import { logError } from '../utils/errorLogger';
 import { isFeatureEnabled } from '../utils/featureFlags';
 import { loadConfig } from '../utils/config';
+import { getNotionEvents } from './notionService';
 import {
   formatTimeInTimeZone,
   getDateKeyInTimeZone,
@@ -19,7 +20,6 @@ const REMINDER_DELAY = 3; // Minutes after task start to send reminder
 const activeReminders = new Map<string, { timeout: NodeJS.Timeout; eventTime: number }>();
 const eventCache = new Map<string, { date: string; events: Map<string, any> }>(); // guildId-userId -> { date, events }
 const authErrorsNotified = new Set<string>(); // Track calendars with auth errors already notified
-let cachedClient: Client | null = null;
 
 function isPlaceholderCalendarId(value?: string | null): boolean {
   if (!value) return true;
@@ -47,11 +47,33 @@ function shouldSkipCalendarConfig(guildConfig: any, calendarConfig: any): boolea
     || isPlaceholderCalendarId(calendarConfig.userId);
 }
 
-function setClient(client: Client): void {
-  cachedClient = client;
-}
-
 // Removed notifyAdmin function - now using centralized errorLogger
+
+async function fetchGoogleEvents(
+  calendarId: string,
+  start: Date,
+  end: Date
+): Promise<CalendarEvent[]> {
+  const calendar = await getCalendarClient();
+  const response = await calendar.events.list({
+    calendarId,
+    timeMin: start.toISOString(),
+    timeMax: end.toISOString(),
+    singleEvents: true,
+    orderBy: 'startTime',
+  });
+
+  return (response.data.items || [])
+    .filter((event: any) => event.id && event.start?.dateTime && event.end?.dateTime)
+    .map((event: any) => ({
+      id: event.id,
+      summary: event.summary || 'Untitled Event',
+      description: event.description || undefined,
+      start: new Date(event.start.dateTime),
+      end: new Date(event.end.dateTime),
+      userId: '',
+    }));
+}
 
 /**
  * Fetch upcoming events from a specific calendar (today in the user's timezone)
@@ -67,41 +89,16 @@ async function fetchCalendarEvents(
   }
 
   try {
-    const calendar = await getCalendarClient();
     const timezone = timeZone || await getUserTimeZone(userId, guildId);
-    const { start: startOfDay, end: endOfDay } = getDayBoundsInTimeZone(new Date(), timezone);
-
-    const response = await calendar.events.list({
-      calendarId,
-      timeMin: startOfDay.toISOString(),
-      timeMax: endOfDay.toISOString(),
-      singleEvents: true,
-      orderBy: 'startTime',
-    });
-
-    if (!response.data || !response.data.items) {
-      return [];
-    }
-
-    const events = response.data.items || [];
-
-    return events
-      .filter((event: any) => event.start?.dateTime && event.end?.dateTime)
-      .map((event: any) => ({
-        id: event.id!,
-        summary: event.summary || 'Untitled Event',
-        description: event.description || undefined,
-        start: new Date(event.start!.dateTime!),
-        end: new Date(event.end!.dateTime!),
-        userId: '', // Will be set by caller
-      }));
+    const { start, end } = getDayBoundsInTimeZone(new Date(), timezone);
+    return await fetchGoogleEvents(calendarId, start, end);
   } catch (error: any) {
     // Only notify about auth errors once per calendar
     if (!authErrorsNotified.has(calendarId)) {
       authErrorsNotified.add(calendarId);
-      
+
       if (error?.response?.data?.error === 'invalid_grant') {
-        const errorMsg = `Google Calendar authentication failed for ${calendarId}: Token expired or revoked. Please re-authenticate using 'npm run setup-calendar'`;
+        const errorMsg = `Google Calendar authentication failed for ${calendarId}: Token expired or revoked. Please re-authenticate using 'npm run setup:calendar'`;
         await logError(errorMsg, 'Calendar Authentication', true);
       } else if (error?.code === 404) {
         const errorMsg = `Calendar not found: ${calendarId}. It may have been deleted.`;
@@ -435,13 +432,14 @@ async function checkCalendars(client: Client): Promise<void> {
   const reminderDelayMinutes = config.reminderDelayMinutes ?? REMINDER_DELAY;
 
   for (const [guildId, guildConfig] of Object.entries(config.guilds)) {
-    if (!guildConfig.googleCalendar) {
-      console.log(`⏭️ Skipping guild ${guildId} because no googleCalendar configuration is present.`);
-      continue;
-    }
+    const notionUsers = new Set(
+      Object.values(guildConfig.notionCalendar ?? {})
+        .map(cal => cal.userId)
+        .filter(Boolean)
+    );
 
-    for (const [, calendarConfig] of Object.entries(guildConfig.googleCalendar)) {
-      if (shouldSkipCalendarConfig(guildConfig, calendarConfig)) {
+    for (const [, calendarConfig] of Object.entries(guildConfig.googleCalendar ?? {})) {
+      if (shouldSkipCalendarConfig(guildConfig, calendarConfig) || notionUsers.has(calendarConfig.userId)) {
         continue;
       }
 
@@ -513,6 +511,28 @@ async function checkCalendars(client: Client): Promise<void> {
         continue;
       }
     }
+
+    if (!guildConfig.voiceChannelId) continue;
+    for (const [, notionConfig] of Object.entries(guildConfig.notionCalendar ?? {})) {
+      if (!notionConfig.databaseId || !notionConfig.userId) continue;
+      try {
+        const timezone = await getUserTimeZone(notionConfig.userId, guildId);
+        const { start, end } = getDayBoundsInTimeZone(new Date(), timezone);
+        const events = await getNotionEvents(notionConfig, start, end, timezone);
+        const cacheKey = `${guildId}-${notionConfig.userId}-notion-${notionConfig.databaseId}`;
+        const today = getDateKeyInTimeZone(new Date(), timezone);
+        eventCache.set(cacheKey, {
+          date: today,
+          events: new Map(events.map(e => [e.id, { summary: e.summary, start: e.start, end: e.end }])),
+        });
+        for (const event of events) {
+          event.userId = notionConfig.userId;
+          scheduleReminder(client, guildId, notionConfig.userId, event, guildConfig.voiceChannelId, reminderDelayMinutes);
+        }
+      } catch (error) {
+        console.error(`Error checking Notion calendar for user ${notionConfig.userId}:`, error);
+      }
+    }
   }
 }
 
@@ -521,7 +541,6 @@ async function checkCalendars(client: Client): Promise<void> {
  */
 export function startCalendarMonitoring(client: Client): void {
   console.log('📅 Calendar monitoring service started');
-  setClient(client);
   
   // Initial check
   checkCalendars(client).catch(err => {
@@ -550,27 +569,7 @@ export async function getCalendarEvents(
   }
 
   try {
-    const calendar = await getCalendarClient();
-
-    const response = await calendar.events.list({
-      calendarId,
-      timeMin: startDate.toISOString(),
-      timeMax: endDate.toISOString(),
-      singleEvents: true,
-      orderBy: 'startTime',
-    });
-
-    const events = response.data.items || [];
-    return events
-      .filter(event => event.start?.dateTime && event.end?.dateTime)
-      .map(event => ({
-        id: event.id!,
-        summary: event.summary || 'Untitled Event',
-        description: event.description || undefined,
-        start: new Date(event.start!.dateTime!),
-        end: new Date(event.end!.dateTime!),
-        userId: '',
-      }));
+    return await fetchGoogleEvents(calendarId, startDate, endDate);
   } catch (error) {
     console.error(`Error fetching calendar events:`, error);
     return [];

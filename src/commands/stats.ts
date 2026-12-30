@@ -158,7 +158,7 @@ function buildOverallAndHeatmapPage(
   files.push(new AttachmentBuilder(heatmapBuffer, { name: heatmapFile }));
 
   const sourceText = heatmap.source === 'calendar'
-    ? 'Based on scheduled calendar tasks.'
+    ? 'Based on scheduled tasks.'
     : heatmap.source === 'sessions'
       ? 'No calendar events found — based on session history.'
       : 'No scheduled tasks or sessions found in this period.';

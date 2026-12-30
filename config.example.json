@@ -16,9 +16,19 @@
     "EXAMPLE_GUILD_ID": {
       "voiceChannelId": "VOICE_CHANNEL_ID",
       "logChannelId": "LOG_CHANNEL_ID",
+      "voiceReminderEnabled": true,
+      "calendarJustificationsEnabled": true,
+      "productivityReviewEnabled": true,
+      "selfRegulationEnabled": true,
       "googleCalendar": {
         "user1": {
           "calendarId": "user1_calendar_id@group.calendar.google.com",
+          "userId": "DISCORD_USER_ID_1"
+        }
+      },
+      "notionCalendar": {
+        "user1": {
+          "databaseId": "32_HEX_NOTION_DATABASE_ID",
           "userId": "DISCORD_USER_ID_1"
         }
       }

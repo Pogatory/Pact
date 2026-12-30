@@ -1,13 +1,13 @@
 import {
+  AutocompleteInteraction,
   ChatInputCommandInteraction,
   EmbedBuilder,
   SlashCommandBuilder,
 } from 'discord.js';
-import { getDb } from '../database/db';
-import { dbGet, dbRun } from '../database/helpers';
 import {
   addHabit,
   completeHabit,
+  findActiveHabit,
   formatMinutesAsHHMM,
   getActiveHabits,
   getTodayCompletion,
@@ -15,19 +15,9 @@ import {
   parseHHMMToMinutes,
   removeHabit,
   setHabitSystemEnabled,
+  updateHabit,
 } from '../services/customHabitService';
-import { animateGachaRoll } from '../services/gachaService';
-import { verifyHabitTrackerProof } from '../services/habitDecisionService';
-import {
-  formatDateInTimeZone,
-  formatTimeInTimeZone,
-  getDateKeyInTimeZone,
-  getDayBoundsInTimeZone,
-  getMinutesOfDayInTimeZone,
-  getUserTimeZone,
-} from '../utils/timezone';
-
-const submittingUsers = new Set<string>();
+import { getDateKeyInTimeZone, getUserTimeZone } from '../utils/timezone';
 
 function isImageAttachment(attachment: { contentType?: string | null; name?: string | null; url: string }): boolean {
   if (attachment.contentType?.startsWith('image/')) return true;
@@ -36,26 +26,7 @@ function isImageAttachment(attachment: { contentType?: string | null; name?: str
 
 export const data = new SlashCommandBuilder()
   .setName('habits')
-  .setDescription('Daily habit proof submissions, submission times, and your custom habit tracker')
-  .addSubcommand(sub =>
-    sub
-      .setName('submit')
-      .setDescription('Submit your daily habit tracker picture for token rewards')
-      .addAttachmentOption(opt =>
-        opt.setName('image').setDescription('Picture of your completed daily habits').setRequired(true)
-      )
-  )
-  .addSubcommand(sub =>
-    sub
-      .setName('config')
-      .setDescription('Show or configure daily habit submission windows (early bonus / late)')
-      .addStringOption(opt =>
-        opt.setName('early_time').setDescription('Deadline for early submission with gacha roll (e.g. 09:00)').setRequired(false)
-      )
-      .addStringOption(opt =>
-        opt.setName('late_time').setDescription('Time after which submissions are marked late (e.g. 23:00)').setRequired(false)
-      )
-  )
+  .setDescription('Your custom habit tracker with streaks, deadlines, and optional proof')
   .addSubcommand(sub =>
     sub
       .setName('toggle')
@@ -82,14 +53,33 @@ export const data = new SlashCommandBuilder()
       )
   )
   .addSubcommand(sub =>
-    sub.setName('list').setDescription("List your custom habits, streaks, and today's status")
+    sub
+      .setName('edit')
+      .setDescription('Edit a habit name, description, or deadline')
+      .addIntegerOption(opt =>
+        opt.setName('id').setDescription('Habit ID (type to search)').setRequired(true).setMinValue(1).setAutocomplete(true)
+      )
+      .addStringOption(opt => opt.setName('name').setDescription('New habit name').setRequired(false).setMaxLength(100))
+      .addStringOption(opt => opt.setName('description').setDescription('New description').setRequired(false).setMaxLength(500))
+      .addStringOption(opt =>
+        opt
+          .setName('completion_time')
+          .setDescription('New deadline HH:MM, or "none" to clear it')
+          .setRequired(false)
+      )
+  )
+  .addSubcommand(sub =>
+    sub.setName('list').setDescription("List your habits, streaks, and today's status")
   )
   .addSubcommand(sub =>
     sub
       .setName('complete')
-      .setDescription('Mark a custom habit complete for today')
+      .setDescription('Mark a habit complete for today')
       .addIntegerOption(opt =>
-        opt.setName('id').setDescription('Habit ID from /habits list').setRequired(true).setMinValue(1)
+        opt.setName('id').setDescription('Habit ID (type to search)').setRequired(false).setMinValue(1).setAutocomplete(true)
+      )
+      .addStringOption(opt =>
+        opt.setName('name').setDescription('Habit name (alternative to ID)').setRequired(false).setMaxLength(100)
       )
       .addAttachmentOption(opt =>
         opt.setName('proof').setDescription('Optional proof image (checked by the decision model)').setRequired(false)
@@ -98,11 +88,44 @@ export const data = new SlashCommandBuilder()
   .addSubcommand(sub =>
     sub
       .setName('remove')
-      .setDescription('Remove a custom habit')
+      .setDescription('Remove a habit by ID or name')
       .addIntegerOption(opt =>
-        opt.setName('id').setDescription('Habit ID from /habits list').setRequired(true).setMinValue(1)
+        opt.setName('id').setDescription('Habit ID (type to search)').setRequired(false).setMinValue(1).setAutocomplete(true)
+      )
+      .addStringOption(opt =>
+        opt.setName('name').setDescription('Habit name (alternative to ID)').setRequired(false).setMaxLength(100)
       )
   );
+
+export async function autocomplete(interaction: AutocompleteInteraction): Promise<void> {
+  try {
+    if (!interaction.guildId) {
+      await interaction.respond([]);
+      return;
+    }
+    const focused = interaction.options.getFocused(true);
+    if (focused.name !== 'id') {
+      await interaction.respond([]);
+      return;
+    }
+    const query = String(focused.value ?? '').trim().toLowerCase();
+    const habits = await getActiveHabits(interaction.user.id, interaction.guildId);
+    const choices = habits
+      .filter(
+        habit =>
+          !query ||
+          String(habit.id) === query ||
+          habit.name.toLowerCase().includes(query) ||
+          `#${habit.id} ${habit.name}`.toLowerCase().includes(query)
+      )
+      .slice(0, 25)
+      .map(habit => ({ name: `#${habit.id} • ${habit.name}`.slice(0, 100), value: habit.id }));
+    await interaction.respond(choices);
+  } catch (error) {
+    console.error('Error in /habits autocomplete:', error);
+    await interaction.respond([]).catch(() => undefined);
+  }
+}
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
@@ -114,26 +137,6 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const sub = interaction.options.getSubcommand();
     const userId = interaction.user.id;
     const guildId = interaction.guildId;
-
-    if (sub === 'submit') {
-      const key = `${userId}:${guildId}`;
-      if (submittingUsers.has(key)) {
-        await interaction.reply({ content: '⏳ Your submission is already being processed.', ephemeral: true });
-        return;
-      }
-      submittingUsers.add(key);
-      try {
-        await handleSubmit(interaction, userId, guildId);
-      } finally {
-        submittingUsers.delete(key);
-      }
-      return;
-    }
-
-    if (sub === 'config') {
-      await handleConfig(interaction, userId, guildId);
-      return;
-    }
 
     if (sub === 'toggle') {
       const enabled = interaction.options.getBoolean('enabled', true);
@@ -158,6 +161,10 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         await interaction.reply({ content: 'Habit name cannot be empty.', ephemeral: true });
         return;
       }
+      if (await findActiveHabit(userId, guildId, { name })) {
+        await interaction.reply({ content: `You already have a habit named "${name}".`, ephemeral: true });
+        return;
+      }
       const description = interaction.options.getString('description')?.trim() || null;
       const timeRaw = interaction.options.getString('completion_time');
       let completionTimeMinutes: number | null = null;
@@ -180,6 +187,54 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         lines.push('No completion time set — complete it anytime during the day.');
       }
       await interaction.reply({ content: lines.join('\n'), ephemeral: true });
+      return;
+    }
+
+    if (sub === 'edit') {
+      const habitId = interaction.options.getInteger('id', true);
+      const habit = await findActiveHabit(userId, guildId, { id: habitId });
+      if (!habit) {
+        await interaction.reply({ content: `Habit #${habitId} was not found.`, ephemeral: true });
+        return;
+      }
+      const newNameRaw = interaction.options.getString('name');
+      const newDescriptionRaw = interaction.options.getString('description');
+      const timeRaw = interaction.options.getString('completion_time');
+      if (newNameRaw === null && newDescriptionRaw === null && timeRaw === null) {
+        await interaction.reply({ content: 'No changes were provided.', ephemeral: true });
+        return;
+      }
+      const newName = newNameRaw?.trim();
+      if (newName !== undefined && !newName) {
+        await interaction.reply({ content: 'Habit name cannot be empty.', ephemeral: true });
+        return;
+      }
+      if (newName && newName.toLowerCase() !== habit.name.toLowerCase()) {
+        const duplicate = await findActiveHabit(userId, guildId, { name: newName });
+        if (duplicate) {
+          await interaction.reply({ content: `You already have a habit named "${newName}".`, ephemeral: true });
+          return;
+        }
+      }
+      let completionTimeMinutes: number | null | undefined;
+      if (timeRaw !== null) {
+        if (timeRaw.trim().toLowerCase() === 'none') {
+          completionTimeMinutes = null;
+        } else {
+          const parsed = parseHHMMToMinutes(timeRaw);
+          if (parsed === null) {
+            await interaction.reply({ content: 'Invalid completion time. Use 24-hour HH:MM, e.g. 09:00, or "none".', ephemeral: true });
+            return;
+          }
+          completionTimeMinutes = parsed;
+        }
+      }
+      await updateHabit(habit, {
+        name: newName ?? undefined,
+        description: newDescriptionRaw !== null ? newDescriptionRaw.trim() || null : undefined,
+        completionTimeMinutes,
+      });
+      await interaction.reply({ content: `Updated habit #${habitId}.`, ephemeral: true });
       return;
     }
 
@@ -223,10 +278,20 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     }
 
     if (sub === 'complete') {
-      const habitId = interaction.options.getInteger('id', true);
+      const habitId = interaction.options.getInteger('id');
+      const name = interaction.options.getString('name');
+      if (habitId === null && !name?.trim()) {
+        await interaction.reply({ content: 'Provide a habit ID or name.', ephemeral: true });
+        return;
+      }
       const proof = interaction.options.getAttachment('proof');
       if (proof && !isImageAttachment(proof)) {
         await interaction.reply({ content: 'Proof must be an image file.', ephemeral: true });
+        return;
+      }
+      const habit = await findActiveHabit(userId, guildId, { id: habitId, name });
+      if (!habit) {
+        await interaction.reply({ content: `Habit not found.`, ephemeral: true });
         return;
       }
 
@@ -234,7 +299,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       const result = await completeHabit({
         userId,
         guildId,
-        habitId,
+        habitId: habit.id,
         attachment: proof ?? null,
       });
       await interaction.editReply({ content: result.message });
@@ -242,12 +307,19 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     }
 
     if (sub === 'remove') {
-      const habitId = interaction.options.getInteger('id', true);
-      const removed = await removeHabit(userId, guildId, habitId);
-      await interaction.reply({
-        content: removed ? `Removed habit #${habitId}.` : `Habit #${habitId} was not found.`,
-        ephemeral: true,
-      });
+      const habitId = interaction.options.getInteger('id');
+      const name = interaction.options.getString('name');
+      if (habitId === null && !name?.trim()) {
+        await interaction.reply({ content: 'Provide a habit ID or name.', ephemeral: true });
+        return;
+      }
+      const habit = await findActiveHabit(userId, guildId, { id: habitId, name });
+      if (!habit) {
+        await interaction.reply({ content: 'Habit not found.', ephemeral: true });
+        return;
+      }
+      await removeHabit(userId, guildId, habit.id);
+      await interaction.reply({ content: `Removed habit #${habit.id}: ${habit.name}.`, ephemeral: true });
       return;
     }
 
@@ -260,258 +332,4 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       await interaction.reply({ content: 'An error occurred while handling habits.', ephemeral: true }).catch(() => undefined);
     }
   }
-}
-
-async function handleSubmit(
-  interaction: ChatInputCommandInteraction,
-  userId: string,
-  guildId: string
-): Promise<void> {
-  const attachment = interaction.options.getAttachment('image', true);
-  if (!isImageAttachment(attachment)) {
-    await interaction.reply({ content: '❌ Please upload a valid image file.', ephemeral: true });
-    return;
-  }
-
-  await interaction.deferReply();
-  const db = getDb();
-  const settings = await dbGet<any>(
-    db,
-    'SELECT * FROM habit_settings WHERE user_id = ? AND guild_id = ?',
-    [userId, guildId]
-  );
-
-  const now = new Date();
-  const timezone = await getUserTimeZone(userId, guildId);
-  const { start: todayStart, end: todayEnd } = getDayBoundsInTimeZone(now, timezone);
-
-  const existingSubmission = await dbGet<any>(
-    db,
-    'SELECT id FROM habit_submissions WHERE user_id = ? AND guild_id = ? AND submission_time >= ? AND submission_time < ? LIMIT 1',
-    [userId, guildId, todayStart.toISOString(), todayEnd.toISOString()]
-  );
-  if (existingSubmission) {
-    await interaction.editReply({ content: "❌ You've already submitted your habit tracker today!" });
-    return;
-  }
-
-  // Optional proof verification through the OpenRouter decision model.
-  // Fails open if the decision model is unavailable so tracking still works.
-  const proofCheck = await verifyHabitTrackerProof(attachment);
-  if (proofCheck.valid === false) {
-    await interaction.editReply({
-      content:
-        'The decision model could not verify that image as a habit tracker proof. Please upload a clearer screenshot or image of your completed habits.',
-    });
-    return;
-  }
-
-  let isEarly = false;
-  let isLate = false;
-  let hasConfiguredWindow = false;
-  let tokensEarned = 0;
-
-  if (settings) {
-    const currentTime = getMinutesOfDayInTimeZone(now, timezone);
-    const earlyMinutes = settings.early_time_minutes;
-    const lateMinutes = settings.late_time_minutes;
-
-    if (earlyMinutes !== null && earlyMinutes !== undefined) {
-      hasConfiguredWindow = true;
-      isEarly = currentTime <= Number(earlyMinutes) + 5;
-    }
-    if (lateMinutes !== null && lateMinutes !== undefined) {
-      hasConfiguredWindow = true;
-      isLate = currentTime > Number(lateMinutes) + 5;
-    }
-  }
-
-  if (isEarly) {
-    tokensEarned = await animateGachaRoll(interaction);
-  }
-
-  await dbRun(
-    db,
-    `INSERT INTO habit_submissions
-     (user_id, guild_id, submission_time, image_url, tokens_earned, is_late)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [userId, guildId, now.toISOString(), attachment.url, tokensEarned, isLate ? 1 : 0]
-  );
-
-  if (tokensEarned > 0) {
-    await dbRun(
-      db,
-      `INSERT INTO user_tokens (user_id, guild_id, tokens, updated_at)
-       VALUES (?, ?, ?, datetime('now'))
-       ON CONFLICT(user_id, guild_id)
-       DO UPDATE SET tokens = tokens + ?, updated_at = datetime('now')`,
-      [userId, guildId, tokensEarned, tokensEarned]
-    );
-  }
-
-  const tokenBalance = await dbGet<{ tokens: number }>(
-    db,
-    'SELECT tokens FROM user_tokens WHERE user_id = ? AND guild_id = ?',
-    [userId, guildId]
-  );
-
-  const embed = new EmbedBuilder()
-    .setColor(isLate ? 0xfee75c : 0x57f287)
-    .setTitle(isLate ? '📸 Daily Habits Submitted (Late)' : '✅ Daily Habits Submitted')
-    .setDescription(`<@${userId}> submitted their daily habit tracker!`)
-    .setImage(attachment.url)
-    .addFields(
-      { name: '📅 Date', value: formatDateInTimeZone(now, timezone), inline: true },
-      { name: '⏰ Time', value: formatTimeInTimeZone(now, timezone), inline: true },
-      { name: '🌐 Timezone', value: timezone, inline: true }
-    )
-    .setTimestamp();
-
-  if (isEarly && tokensEarned > 0) {
-    embed.addFields({
-      name: '🎉 Gacha Result',
-      value: `You earned **${tokensEarned}** token${tokensEarned > 1 ? 's' : ''}!`,
-      inline: false,
-    });
-  } else if (isEarly && tokensEarned === 0) {
-    embed.addFields({
-      name: '😅 Gacha Result',
-      value: 'No tokens this time... Better luck tomorrow!',
-      inline: false,
-    });
-  } else if (!isEarly && !isLate && hasConfiguredWindow) {
-    embed.addFields({
-      name: 'ℹ️ Gacha Status',
-      value: 'Submitted on time, but past the early bonus window. No gacha roll available.',
-      inline: false,
-    });
-  }
-
-  if (tokenBalance) {
-    embed.addFields({
-      name: '🪙 Token Balance',
-      value: `${tokenBalance.tokens} token${tokenBalance.tokens !== 1 ? 's' : ''}`,
-      inline: true,
-    });
-  }
-
-  await interaction.editReply({ embeds: [embed], content: '' });
-  console.log(`📸 ${interaction.user.username} submitted habit tracker (${tokensEarned} tokens earned)`);
-}
-
-async function handleConfig(
-  interaction: ChatInputCommandInteraction,
-  userId: string,
-  guildId: string
-): Promise<void> {
-  const earlyTimeStr = interaction.options.getString('early_time');
-  const lateTimeStr = interaction.options.getString('late_time');
-  const db = getDb();
-  const timezone = await getUserTimeZone(userId, guildId);
-  const settings = await dbGet<any>(
-    db,
-    'SELECT * FROM habit_settings WHERE user_id = ? AND guild_id = ?',
-    [userId, guildId]
-  );
-
-  if (!earlyTimeStr && !lateTimeStr) {
-    const embed = new EmbedBuilder()
-      .setColor(0x5865f2)
-      .setTitle('⚙️ Habit Submission Settings')
-      .setDescription('Your current daily habit submission configuration:');
-
-    const early = settings?.early_time_minutes;
-    const late = settings?.late_time_minutes;
-
-    if (early !== null && early !== undefined) {
-      embed.addFields({
-        name: '🌅 Early Submission Time',
-        value: `Before ${formatMinutesAsHHMM(Number(early))} (+5m grace) → Gacha roll enabled`,
-        inline: false,
-      });
-    }
-    if (late !== null && late !== undefined) {
-      embed.addFields({
-        name: '🌙 Late Submission Time',
-        value: `After ${formatMinutesAsHHMM(Number(late))} (+5m grace) → Marked as late`,
-        inline: false,
-      });
-    }
-    if ((early === null || early === undefined) && (late === null || late === undefined)) {
-      embed.setDescription(
-        'No habit submission times configured yet. Use `/habits config early_time:09:00 late_time:23:00` to set them.'
-      );
-    }
-
-    embed.addFields(
-      { name: '🌐 Timezone', value: `${timezone} (change with \`/settings timezone\`)`, inline: false },
-      {
-        name: 'ℹ️ How it works',
-        value:
-          '• Submit **before early time + 5m grace** → Gacha roll for tokens\n' +
-          '• Submit **after late time + 5m grace** → Submission marked as late\n' +
-          '• Submit **between windows** → Regular submission (no gacha)',
-        inline: false,
-      }
-    );
-
-    await interaction.reply({ embeds: [embed], ephemeral: true });
-    return;
-  }
-
-  let earlyMinutes: number | null = null;
-  let lateMinutes: number | null = null;
-
-  if (earlyTimeStr) {
-    earlyMinutes = parseHHMMToMinutes(earlyTimeStr);
-    if (earlyMinutes === null) {
-      await interaction.reply({
-        content: '❌ Invalid early time format. Use HH:MM (e.g. 09:00).',
-        ephemeral: true,
-      });
-      return;
-    }
-  }
-  if (lateTimeStr) {
-    lateMinutes = parseHHMMToMinutes(lateTimeStr);
-    if (lateMinutes === null) {
-      await interaction.reply({
-        content: '❌ Invalid late time format. Use HH:MM (e.g. 23:00).',
-        ephemeral: true,
-      });
-      return;
-    }
-  }
-
-  const finalEarly = earlyMinutes !== null ? earlyMinutes : settings?.early_time_minutes ?? null;
-  const finalLate = lateMinutes !== null ? lateMinutes : settings?.late_time_minutes ?? null;
-
-  if (finalEarly !== null && finalLate !== null && Number(finalEarly) >= Number(finalLate)) {
-    await interaction.reply({
-      content: '❌ Early time must be before late time!',
-      ephemeral: true,
-    });
-    return;
-  }
-
-  await dbRun(
-    db,
-    `INSERT INTO habit_settings (user_id, guild_id, early_time_minutes, late_time_minutes, updated_at)
-     VALUES (?, ?, ?, ?, datetime('now'))
-     ON CONFLICT(user_id, guild_id) DO UPDATE SET
-       early_time_minutes = excluded.early_time_minutes,
-       late_time_minutes = excluded.late_time_minutes,
-       updated_at = datetime('now')`,
-    [userId, guildId, finalEarly, finalLate]
-  );
-
-  const lines = [`✅ Habit submission settings saved (${timezone}):`];
-  if (finalEarly !== null) {
-    lines.push(`🌅 Early: before ${formatMinutesAsHHMM(Number(finalEarly))} (+5m grace) → gacha roll`);
-  }
-  if (finalLate !== null) {
-    lines.push(`🌙 Late: after ${formatMinutesAsHHMM(Number(finalLate))} (+5m grace) → marked late`);
-  }
-  await interaction.reply({ content: lines.join('\n'), ephemeral: true });
-  console.log(`⚙️ ${interaction.user.username} updated habit settings`);
 }

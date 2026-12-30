@@ -9,6 +9,7 @@ import {
 import { getDb } from '../database/db';
 import { dbGet, dbAll, dbRun } from '../database/helpers';
 import { loadConfig, getSessionPolicy } from '../utils/config';
+import { getUserTasks } from './taskService';
 import {
   deleteInvalidSessions,
   getActiveBreak,
@@ -250,9 +251,6 @@ async function checkAllTasksCompleted(
   userId: string
 ): Promise<void> {
   try {
-    const guildConfig = loadConfig().guilds[guildId];
-    if (!guildConfig?.googleCalendar) return;
-
     const db = getDb();
     const userSettings = await dbGet<any>(
       db,
@@ -264,11 +262,6 @@ async function checkAllTasksCompleted(
       return;
     }
 
-    const userCalendars = Object.entries(guildConfig.googleCalendar)
-      .filter(([, cal]: [string, any]) => cal.userId === userId)
-      .map(([label, cal]: [string, any]) => ({ ...cal, label }));
-    if (userCalendars.length === 0) return;
-
     const timezone = await getUserTimeZone(userId, guildId);
     const now = new Date();
     const { start: startOfDay, end: endOfDay, dateKey } = getDayBoundsInTimeZone(now, timezone);
@@ -277,37 +270,10 @@ async function checkAllTasksCompleted(
     const notifyKey = `${userId}:${dateKey}`;
     if (allTasksNotified.has(notifyKey)) return;
 
-    const { getCalendarClient } = require('./googleAuth');
-    const calendar = await getCalendarClient();
-
-    let allEvents: any[] = [];
-    for (const userCal of userCalendars) {
-      try {
-        const response = await calendar.events.list({
-          calendarId: userCal.calendarId,
-          timeMin: startOfDay.toISOString(),
-          timeMax: endOfDay.toISOString(),
-          singleEvents: true,
-          orderBy: 'startTime',
-        });
-
-        if (response.data.items) {
-          allEvents = allEvents.concat(
-            response.data.items
-              .filter((event: any) => event.start?.dateTime && event.end?.dateTime)
-              .map((event: any) => ({
-                id: event.id,
-                summary: event.summary || 'Untitled',
-                start: new Date(event.start!.dateTime!),
-                end: new Date(event.end!.dateTime!),
-              }))
-          );
-        }
-      } catch (error) {
-        console.error(`Error fetching events from ${userCal.label}:`, error);
-      }
-    }
-
+    const allEvents = await getUserTasks(guildId, userId, startOfDay, endOfDay).catch(error => {
+      console.error('Error fetching tasks for completion check:', error);
+      return [];
+    });
     if (allEvents.length === 0) return;
 
     const completedTaskIds = await dbAll<{ task_id: string }>(

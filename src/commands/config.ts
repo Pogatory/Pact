@@ -10,7 +10,7 @@ import { dbGet } from '../database/helpers';
 import { buildDailySummaryMessage } from '../services/summaryService';
 import { loadConfig, saveConfig } from '../utils/config';
 import { setErrorLoggerAdmin } from '../utils/errorLogger';
-import { getGuildFeatureFlags, setFeatureEnabled } from '../utils/featureFlags';
+import { FEATURE_FLAGS, getGuildFeatureFlags } from '../utils/featureFlags';
 
 export const data = new SlashCommandBuilder()
   .setName('config')
@@ -58,24 +58,6 @@ export const data = new SlashCommandBuilder()
       .setName('admin')
       .setDescription('Set the Discord user ID that receives error-log DMs')
       .addUserOption(opt => opt.setName('user').setDescription('Admin user').setRequired(true))
-  )
-  .addSubcommand(sub =>
-    sub
-      .setName('feature')
-      .setDescription('Toggle reminder and justification features for this server')
-      .addStringOption(opt =>
-        opt
-          .setName('feature')
-          .setDescription('Which feature to toggle')
-          .setRequired(true)
-          .addChoices(
-            { name: 'Voice reminder', value: 'voiceReminderEnabled' },
-            { name: 'Task change justifications', value: 'calendarJustificationsEnabled' }
-          )
-      )
-      .addBooleanOption(opt =>
-        opt.setName('enabled').setDescription('Enable or disable the selected feature').setRequired(true)
-      )
   )
   .addSubcommand(sub =>
     sub
@@ -132,10 +114,9 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
         const flags = getGuildFeatureFlags(interaction.guildId);
         embed.addFields({
           name: 'This server',
-          value: [
-            `Voice reminder: ${flags.voiceReminderEnabled ? 'enabled' : 'disabled'}`,
-            `Task change justifications: ${flags.calendarJustificationsEnabled ? 'enabled' : 'disabled'}`,
-          ].join('\n'),
+          value: FEATURE_FLAGS.map(
+            flag => `${flag.label}: ${flags[flag.name] ? 'enabled' : 'disabled'}`
+          ).join('\n'),
           inline: false,
         });
       }
@@ -229,24 +210,6 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       saveConfig(config);
       setErrorLoggerAdmin(user.id);
       await interaction.editReply({ content: `Error-log admin user set to <@${user.id}>.` });
-      return;
-    }
-
-    if (sub === 'feature') {
-      if (!interaction.guildId) {
-        await interaction.editReply({ content: 'This subcommand can only be used in a server.' });
-        return;
-      }
-      const feature = interaction.options.getString('feature', true) as
-        | 'voiceReminderEnabled'
-        | 'calendarJustificationsEnabled';
-      const enabled = interaction.options.getBoolean('enabled', true);
-      setFeatureEnabled(interaction.guildId, feature, enabled);
-      const label = feature === 'voiceReminderEnabled' ? 'voice reminder' : 'task change justification';
-      await interaction.editReply({
-        content: `✅ ${label} is now ${enabled ? 'enabled' : 'disabled'} for this server.`,
-      });
-      console.log(`🔧 ${interaction.user.id} toggled ${feature} to ${enabled} in guild ${interaction.guildId}`);
       return;
     }
 

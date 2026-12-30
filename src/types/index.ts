@@ -61,13 +61,25 @@ export interface CalendarConfig {
   userId: string;
 }
 
+export interface NotionCalendarConfig {
+  databaseId: string;
+  userId: string;
+  dateProperty?: string;
+  titleProperty?: string;
+}
+
 export interface GuildConfig {
   voiceChannelId?: string;
   logChannelId?: string;
   calendarJustificationsEnabled?: boolean;
   voiceReminderEnabled?: boolean;
+  productivityReviewEnabled?: boolean;
+  selfRegulationEnabled?: boolean;
   googleCalendar?: {
     [key: string]: CalendarConfig;
+  };
+  notionCalendar?: {
+    [key: string]: NotionCalendarConfig;
   };
 }
 

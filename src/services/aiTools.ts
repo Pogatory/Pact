@@ -1,15 +1,15 @@
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
-import { loadConfig } from '../utils/config';
 import { formatNoteDateTime, parseUserDateTime } from '../utils/timeParsing';
 import { addDaysToDateKey, getDateKeyInTimeZone, getDayBoundsInTimeZone, getUserTimeZone, zonedDateTimeToUtcForDateKey } from '../utils/timezone';
-import { getCalendarEvents } from './calendarService';
 import { buildDailySummaryEmbed } from './summaryService';
 import { getUserStatsData } from './statsService';
 import { getAccountabilitySettings, isLockdownActive } from './accountabilityService';
+import { getUserTasks } from './taskService';
 import {
   addHabit,
   completeHabit,
+  findActiveHabit,
   formatMinutesAsHHMM,
   getActiveHabits,
   getTodayCompletion,
@@ -140,6 +140,21 @@ export function getAiToolDefinitions(): any[] {
     {
       type: 'function',
       function: {
+        name: 'clear_session_data',
+        description:
+          'Delete the current user\'s focus session data (sessions, breaks, reminders) and reset their weekly review schedule. Only call this when the user explicitly asks to clear/delete/reset their focus session history, for example at the start of a new semester. Optional from/to date bounds; omit both to clear everything.',
+        parameters: {
+          type: 'object',
+          properties: {
+            from: { type: 'string', description: 'Optional start date/time (inclusive), e.g. "2026-01-02"' },
+            to: { type: 'string', description: 'Optional end date/time (inclusive for date-only values)' },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
         name: 'get_habit_insights',
         description: 'Get the current user\'s custom habit performance over the last 30 days, with streaks, misses, and on-time rates.',
         parameters: { type: 'object', properties: {} },
@@ -150,14 +165,6 @@ export function getAiToolDefinitions(): any[] {
       function: {
         name: 'get_accountability_status',
         description: 'Get the current user\'s accountability settings, partner links, and lockdown status for this server.',
-        parameters: { type: 'object', properties: {} },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'get_token_balance',
-        description: 'Get the current user\'s token balance, tokens earned, and tokens spent in this server.',
         parameters: { type: 'object', properties: {} },
       },
     },
@@ -275,24 +282,13 @@ async function getUserCalendarTasks(
   start: Date,
   end: Date
 ): Promise<any[]> {
-  const guildConfig = loadConfig().guilds[guildId];
-  const calendars = Object.entries(guildConfig?.googleCalendar ?? {})
-    .filter(([, cal]: [string, any]) => cal.userId === userId)
-    .map(([, cal]: [string, any]) => cal);
-  const tasks: any[] = [];
-  for (const cal of calendars) {
-    const events = await getCalendarEvents(cal.calendarId, start, end);
-    for (const event of events) {
-      tasks.push({
-        id: event.id,
-        name: event.summary,
-        start: event.start.toISOString(),
-        end: event.end.toISOString(),
-      });
-    }
-  }
-  tasks.sort((a, b) => a.start.localeCompare(b.start));
-  return tasks;
+  const tasks = await getUserTasks(guildId, userId, start, end);
+  return tasks.map(task => ({
+    id: task.id,
+    name: task.name,
+    start: task.start.toISOString(),
+    end: task.end.toISOString(),
+  }));
 }
 
 export async function executeAiTool(
@@ -566,6 +562,44 @@ export async function executeAiTool(
       });
     }
 
+    if (name === 'clear_session_data') {
+      const timezone = await getUserTimeZone(userId, guildId || undefined);
+      const from = parseFilterDate(args?.from, timezone, false);
+      const to = parseFilterDate(args?.to, timezone, true);
+      if (!from.ok) return JSON.stringify({ error: 'Invalid from date/time' });
+      if (!to.ok) return JSON.stringify({ error: 'Invalid to date/time' });
+      const ranges = [
+        { table: 'sessions', column: 'join_time' },
+        { table: 'breaks', column: 'start_time' },
+        { table: 'reminders', column: 'scheduled_time' },
+      ] as const;
+      const deleted: Record<string, number> = {};
+      for (const { table, column } of ranges) {
+        const filters = ['user_id = ?'];
+        const params: any[] = [userId];
+        if (from.iso) {
+          filters.push(`datetime(${column}) >= datetime(?)`);
+          params.push(from.iso);
+        }
+        if (to.iso) {
+          filters.push(`datetime(${column}) < datetime(?)`);
+          params.push(to.iso);
+        }
+        const result = await dbRun(db, `DELETE FROM ${table} WHERE ${filters.join(' AND ')}`, params);
+        deleted[table] = result.changes;
+      }
+      const clearedAll = !from.iso && !to.iso;
+      if (clearedAll) {
+        await dbRun(db, 'DELETE FROM user_stats WHERE user_id = ?', [userId]);
+        await dbRun(
+          db,
+          "UPDATE user_settings SET last_productivity_review_date = NULL, updated_at = datetime('now') WHERE user_id = ?",
+          [userId]
+        );
+      }
+      return JSON.stringify({ ok: true, deleted, range: { from: from.iso ?? null, to: to.iso ?? null }, resetReview: clearedAll });
+    }
+
     if (name === 'get_habit_insights') {
       if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
       const timezone = await getUserTimeZone(userId, guildId);
@@ -665,46 +699,9 @@ export async function executeAiTool(
       });
     }
 
-    if (name === 'get_token_balance') {
-      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
-      const balance = await dbGet<{ tokens: number }>(
-        db,
-        'SELECT tokens FROM user_tokens WHERE user_id = ? AND guild_id = ?',
-        [userId, guildId]
-      );
-      const earned = await dbGet<{ total: number | null }>(
-        db,
-        'SELECT SUM(tokens_earned) as total FROM habit_submissions WHERE user_id = ? AND guild_id = ?',
-        [userId, guildId]
-      );
-      const spent = await dbGet<{ total: number | null }>(
-        db,
-        'SELECT SUM(amount) as total FROM token_spending WHERE user_id = ? AND guild_id = ?',
-        [userId, guildId]
-      );
-      return JSON.stringify({
-        tokens: Number(balance?.tokens) || 0,
-        totalEarned: Number(earned?.total) || 0,
-        totalSpent: Number(spent?.total) || 0,
-      });
-    }
-
     if (name === 'remove_habit') {
       if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
-      let habit: any = null;
-      if (typeof args?.id === 'number' && Number.isFinite(args.id)) {
-        habit = await dbGet<any>(
-          db,
-          'SELECT * FROM habit_definitions WHERE id = ? AND user_id = ? AND guild_id = ? AND active = 1',
-          [Math.floor(args.id), userId, guildId]
-        );
-      } else if (typeof args?.name === 'string' && args.name.trim()) {
-        habit = await dbGet<any>(
-          db,
-          'SELECT * FROM habit_definitions WHERE user_id = ? AND guild_id = ? AND active = 1 AND lower(name) = lower(?) LIMIT 1',
-          [userId, guildId, args.name.trim()]
-        );
-      }
+      const habit = await findActiveHabit(userId, guildId, { id: args?.id, name: args?.name });
       if (!habit) return JSON.stringify({ error: 'Habit not found' });
       const removed = await removeHabit(userId, guildId, habit.id);
       return JSON.stringify({ ok: removed, id: habit.id, name: habit.name });
@@ -770,20 +767,7 @@ export async function executeAiTool(
 
     if (name === 'complete_habit') {
       if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
-      let habit: any = null;
-      if (typeof args?.id === 'number' && Number.isFinite(args.id)) {
-        habit = await dbGet<any>(
-          db,
-          'SELECT * FROM habit_definitions WHERE id = ? AND user_id = ? AND guild_id = ? AND active = 1',
-          [Math.floor(args.id), userId, guildId]
-        );
-      } else if (typeof args?.name === 'string' && args.name.trim()) {
-        habit = await dbGet<any>(
-          db,
-          'SELECT * FROM habit_definitions WHERE user_id = ? AND guild_id = ? AND active = 1 AND lower(name) = lower(?) LIMIT 1',
-          [userId, guildId, args.name.trim()]
-        );
-      }
+      const habit = await findActiveHabit(userId, guildId, { id: args?.id, name: args?.name });
       if (!habit) return JSON.stringify({ error: 'Habit not found' });
       const result = await completeHabit({
         userId,

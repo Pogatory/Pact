@@ -100,6 +100,9 @@ client.once('ready', () => {
 
   const { startProductivityReviewScheduler } = require('./services/productivityReviewService');
   startProductivityReviewScheduler(client);
+
+  const { startSelfRegulationScheduler } = require('./services/selfRegulationService');
+  startSelfRegulationScheduler(client);
 });
 
 // Handle network errors gracefully

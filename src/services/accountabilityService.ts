@@ -1,8 +1,8 @@
 import { ButtonInteraction, Client, EmbedBuilder } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
-import { loadConfig } from '../utils/config';
-import { getCalendarEvents } from './calendarService';
+import { getUserTasks } from './taskService';
+import { getActiveHabits, getTodayCompletion, isHabitSystemEnabled } from './customHabitService';
 import {
   formatTimeInTimeZone,
   getDayBoundsInTimeZone,
@@ -199,25 +199,16 @@ async function getTodayCalendarEvents(
     return cached.events;
   }
 
-  const config = loadConfig();
-  const guildConfig = config.guilds[guildId];
-  const calendars = Object.entries(guildConfig?.googleCalendar ?? {})
-    .filter(([, cal]: [string, any]) => cal.userId === userId)
-    .map(([, cal]: [string, any]) => cal);
-
-  const byId = new Map<string, any>();
-  for (const calendarConfig of calendars) {
-    try {
-      const events = await getCalendarEvents(calendarConfig.calendarId, start, end);
-      for (const event of events) {
-        byId.set(event.id, event);
-      }
-    } catch (error) {
-      console.error(`Error loading calendar ${calendarConfig.calendarId} for accountability:`, error);
-    }
-  }
-
-  const events = Array.from(byId.values());
+  const tasks = await getUserTasks(guildId, userId, start, end).catch(error => {
+    console.error('Error loading tasks for accountability:', error);
+    return [];
+  });
+  const events = tasks.map(task => ({
+    id: task.id,
+    summary: task.name,
+    start: task.start,
+    end: task.end,
+  }));
   eventCache.set(cacheKey, { fetchedAt: Date.now(), events });
   return events;
 }
@@ -362,35 +353,24 @@ async function checkAccountability(client: Client): Promise<void> {
           }
         }
 
-        if (settings.habitMissedEnabled) {
-          const habitSettings = await dbGet<any>(
-            db,
-            'SELECT * FROM habit_settings WHERE user_id = ? AND guild_id = ?',
-            [userId, guildId]
-          );
-          if (habitSettings && habitSettings.late_time_minutes !== null && habitSettings.late_time_minutes !== undefined) {
-            const lateMinutes = Number(habitSettings.late_time_minutes) + 5;
-            const currentMinutes = getMinutesOfDayInTimeZone(now, timezone);
-            if (currentMinutes > lateMinutes) {
-              const submission = await dbGet<any>(
-                db,
-                `SELECT id FROM habit_submissions
-                 WHERE user_id = ? AND guild_id = ?
-                   AND submission_time >= ? AND submission_time < ?
-                 LIMIT 1`,
-                [userId, guildId, startOfDay.toISOString(), endOfDay.toISOString()]
-              );
-              if (!submission) {
-                const alertKey = `habit:${dateKey}`;
-                if (await claimAlert(db, userId, alertKey, 'habit_missed')) {
-                  const lateHour = Math.floor(lateMinutes / 60);
-                  const lateMin = String(lateMinutes % 60).padStart(2, '0');
-                  const content =
-                    `⚠️ ${lockdownTag}Accountability check for <@${userId}>: ` +
-                    `the daily habit tracker was not submitted by ${String(lateHour).padStart(2, '0')}:${lateMin}.`;
-                  await notifyUserAndPartners(client, db, userId, content);
-                }
-              }
+        if (settings.habitMissedEnabled && (await isHabitSystemEnabled(userId, guildId))) {
+          const currentMinutes = getMinutesOfDayInTimeZone(now, timezone);
+          const habits = await getActiveHabits(userId, guildId);
+          const missedHabits: string[] = [];
+          for (const habit of habits) {
+            if (habit.completion_time_minutes === null || habit.completion_time_minutes === undefined) continue;
+            const deadline = Number(habit.completion_time_minutes) + 5;
+            if (currentMinutes <= deadline) continue;
+            const completion = await getTodayCompletion(habit.id, dateKey);
+            if (!completion) missedHabits.push(habit.name);
+          }
+          if (missedHabits.length > 0) {
+            const alertKey = `habit:${dateKey}`;
+            if (await claimAlert(db, userId, alertKey, 'habit_missed')) {
+              const content =
+                `⚠️ ${lockdownTag}Accountability check for <@${userId}>: ` +
+                `missed habit deadline(s): ${missedHabits.join(', ')}.`;
+              await notifyUserAndPartners(client, db, userId, content);
             }
           }
         }

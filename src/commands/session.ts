@@ -14,6 +14,7 @@ import {
   getEffectiveSessionDurationMinutes,
 } from '../services/sessionService';
 import { loadConfig } from '../utils/config';
+import { getUserTasks } from '../services/taskService';
 import { logError } from '../utils/errorLogger';
 import {
   addDaysToDateKey,
@@ -286,80 +287,31 @@ async function handleTask(
     return;
   }
 
-  const guildConfig = loadConfig().guilds[guildId];
-  if (!guildConfig?.googleCalendar) {
-    await interaction.reply({
-      content: '❌ No calendars configured. Ask an admin to use `/calendar add` first!',
-      ephemeral: true,
-    });
-    return;
-  }
-
-  const userCalendars = Object.entries(guildConfig.googleCalendar)
-    .filter(([, cal]: [string, any]) => cal.userId === userId)
-    .map(([label, cal]: [string, any]) => ({ ...cal, label }));
-
-  if (userCalendars.length === 0) {
-    await interaction.reply({
-      content: "❌ You don't have any linked calendars yet. Ask an admin to use `/calendar add`.",
-      ephemeral: true,
-    });
-    return;
-  }
-
   const timezone = await getUserTimeZone(userId, guildId);
   const { start: today, end: tomorrow } = getDayBoundsInTimeZone(new Date(), timezone);
-  const { getCalendarClient } = require('../services/googleAuth');
-  const calendar = await getCalendarClient();
-
-  const events: any[] = [];
-  for (const userCal of userCalendars) {
-    try {
-      const response = await calendar.events.list({
-        calendarId: userCal.calendarId,
-        timeMin: today.toISOString(),
-        timeMax: tomorrow.toISOString(),
-        singleEvents: true,
-        orderBy: 'startTime',
-      });
-      for (const event of response.data.items || []) {
-        if (!event.id || !event.start?.dateTime) continue;
-        if (events.some(existing => existing.id === event.id)) continue;
-        events.push({
-          id: event.id,
-          summary: event.summary || 'Untitled',
-          start: event.start.dateTime,
-          calendarLabel: userCal.label,
-        });
-      }
-    } catch (error) {
-      console.error(`Error fetching events from ${userCal.label}:`, error);
-    }
-  }
+  const events = await getUserTasks(guildId, userId, today, tomorrow);
 
   if (events.length === 0) {
     await interaction.reply({
-      content: '📅 No timed tasks found on your calendar for today!',
+      content: '📅 No tasks found for today. Connect Google Calendar with `/calendar add` or Notion with `/notion connect`.',
       ephemeral: true,
     });
     return;
   }
 
-  events.sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
   const options = events.slice(0, 25).map(event => {
-    const startTime = new Date(event.start);
+    const startTime = event.start;
     const timeStr = formatTimeInTimeZone(startTime, timezone);
     const startMs = startTime.getTime();
-    const cleanName = String(event.summary).replace(/\|/g, '/');
+    const cleanName = String(event.name).replace(/\|/g, '/');
     // Discord select option values are capped at 100 characters. Keep the full
-    // event ID (recurring instances can be longer than 36 chars) and trim the
-    // display name only if necessary.
+    // task ID and trim the display name only if necessary.
     const fixedLen = String(event.id).length + String(startMs).length + 2;
     const maxNameLen = Math.max(0, 100 - fixedLen);
     const value = `${event.id}|${startMs}|${cleanName.slice(0, maxNameLen)}`;
 
     return {
-      label: String(event.summary).slice(0, 100),
+      label: String(event.name).slice(0, 100),
       description: `${timeStr} - ${event.calendarLabel}`.slice(0, 100),
       value: value.slice(0, 100),
     };

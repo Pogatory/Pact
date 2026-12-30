@@ -1,7 +1,7 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
 import { getDb } from '../database/db';
-import { loadConfig } from '../utils/config';
 import { isLateForTaskGroup } from '../utils/lateDetection';
+import { getUserTasks } from '../services/taskService';
 import {
   formatTimeInTimeZone,
   getDayBoundsInTimeZone,
@@ -92,34 +92,18 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
     const totalBreakTime = breaks.reduce((sum, b) => sum + (b.break_duration_minutes || 0), 0);
 
-    // Categorize tasks
-    const config = loadConfig();
-    const guildConfig = config.guilds[guildId];
+    // Categorize tasks (Notion when connected, otherwise Google Calendar)
     const calendarEvents = new Map<string, any>();
-
-    // Load today's calendar events for the user
-    if (guildConfig?.googleCalendar) {
-      for (const [calendarLabel, calendarConfig] of Object.entries(guildConfig.googleCalendar)) {
-        // Only load calendars for this specific user
-        if (calendarConfig.userId !== userId) continue;
-        
-        try {
-          const { getCalendarEvents } = require('../services/calendarService');
-          const events = await getCalendarEvents(calendarConfig.calendarId, startOfDay, endOfDay);
-          
-          for (const event of events) {
-            if (!calendarEvents.has(event.id)) {
-              calendarEvents.set(event.id, {
-                id: event.id,
-                name: event.summary || 'Untitled',
-                startTime: event.start, // Already a Date object from calendarService
-              });
-            }
-          }
-        } catch (error) {
-          console.error(`Error loading calendar ${calendarLabel}:`, error);
-        }
-      }
+    const tasks = await getUserTasks(guildId, userId, startOfDay, endOfDay).catch(error => {
+      console.error('Error loading tasks for progress:', error);
+      return [];
+    });
+    for (const task of tasks) {
+      calendarEvents.set(task.id, {
+        id: task.id,
+        name: task.name,
+        startTime: task.start,
+      });
     }
 
     // Group sessions by task

@@ -7,7 +7,7 @@ const SECTIONS: Array<{ name: string; value: string }> = [
       '`/session finish [image]` — complete active session (optional proof)',
       '`/session stop [reason]` — stop active session',
       '`/session break` — take a Flowmodoro break',
-      '`/session task` — link active session to a calendar task',
+      '`/session task` — link active session to a task',
       '`/session upload image:<file>` — add/replace proof on latest session',
       '`/session modify time:<HH:MM>` — adjust latest session end time',
       '`/progress [user]` — today\'s task progress',
@@ -15,13 +15,12 @@ const SECTIONS: Array<{ name: string; value: string }> = [
     ].join('\n'),
   },
   {
-    name: 'Habits & tokens',
+    name: 'Habits & weekly self-regulation',
     value: [
-      '`/habits submit image:<file>` — daily habit submission + gacha (proof checked by AI)',
-      '`/habits config [early_time] [late_time]` — submission windows + gacha/late rules',
-      '`/habits toggle|add|list|complete|remove` — custom habit tracker with streaks',
-      '`/tokens view` — token balance, history, and gacha rates',
-      '`/tokens spend amount:<n> [reason:<text>]` — spend tokens on rewards',
+      '`/habits toggle|add|edit|list|complete|remove` — custom habit tracker with streaks, deadlines, and optional proof',
+      '`/habits complete name:<text> [proof]` — complete by name instead of ID (ID options support search/autocomplete)',
+      '`/weekly plan stop:<text> start:<text> continue:<text>` — set at least one item in each section',
+      '`/weekly show` — show this week\'s STOP / START / CONTINUE plan',
     ].join('\n'),
   },
   {
@@ -29,7 +28,7 @@ const SECTIONS: Array<{ name: string; value: string }> = [
     value: [
       '`/notes add content:<text> [reminder] [priority]` — add a note',
       '`/notes list [include_cleared]` — visible compiled note list',
-      '`/notes edit id:<n> ...` / `complete` / `delete` / `clear-completed`',
+      '`/notes edit id:<n> ...` / `complete` / `delete` / `clear-completed` (IDs support search/autocomplete)',
       '`/accountability invite|partners|remove|config|status` — partner alerts',
       '`/lockdown start duration:<2h>` / `stop` / `status` — stricter mode',
       '`/justify reason:<text>` — explain recent calendar changes',
@@ -41,6 +40,7 @@ const SECTIONS: Array<{ name: string; value: string }> = [
       '`/settings timezone [timezone] [reset]` — show or set your timezone',
       '`/settings channel channel:#channel` — personal notification channel',
       '`/settings summary [time] [timezone] [dm]` — show or configure daily summary',
+      '`/settings productivity [mode] [percent] [stdev_multiplier]` — weekly review thresholds',
     ].join('\n'),
   },
   {
@@ -48,8 +48,9 @@ const SECTIONS: Array<{ name: string; value: string }> = [
     value: [
       '`/setup voice_channel:#channel log_channel:#channel` — server setup',
       '`/calendar add|remove|list|auth` — Google Calendar management',
+      '`/notion connect|disconnect|list` — read-only Notion calendar task source',
       '`/config show|ai|reminder|session-policy|admin` — bot configuration (Admin)',
-      '`/config feature feature:<name> enabled:<bool>` — server feature toggles (Admin)',
+      '`/feature-flags [feature] [enabled]` — list or toggle server features (Admin)',
       '`/config debug-summary [user]` — test daily summary (Admin)',
       '`/config shutdown` — gracefully stop the bot (Admin)',
       '`/server-info` — server information and bot permissions',

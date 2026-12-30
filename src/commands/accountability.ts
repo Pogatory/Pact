@@ -67,7 +67,7 @@ export const data = new SlashCommandBuilder()
       )
       .addBooleanOption(opt => opt.setName('notify_not_started').setDescription('Notify when a scheduled task has not been started').setRequired(false))
       .addBooleanOption(opt => opt.setName('notify_completion_rate').setDescription('Notify when daily completion rate is below target').setRequired(false))
-      .addBooleanOption(opt => opt.setName('notify_habit_missed').setDescription('Notify when daily habit tracker was not submitted').setRequired(false))
+      .addBooleanOption(opt => opt.setName('notify_habit_missed').setDescription('Notify when a custom habit deadline is missed').setRequired(false))
   )
   .addSubcommand(sub => sub.setName('status').setDescription('Show your accountability settings and partners'));
 

@@ -1,9 +1,9 @@
 import { Client, EmbedBuilder, TextChannel, AttachmentBuilder } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbAll, dbRun } from '../database/helpers';
-import { loadConfig } from '../utils/config';
 import { isLateForTaskGroup } from '../utils/lateDetection';
 import { getUserStatsData } from './statsService';
+import { getUserTasks } from './taskService';
 import { renderWeeklyTrackingChart } from './chartService';
 import {
   formatDateInTimeZone,
@@ -132,75 +132,44 @@ export async function buildDailySummaryEmbed(
   const totalFocusMinutes = sessions.reduce((sum, s) => sum + getSessionDurationMinutes(s, now), 0);
   const totalBreakMinutes = breaks.reduce((sum, b) => sum + (b.break_duration_minutes || 0), 0);
 
-  const guildConfig = loadConfig().guilds[guildId];
   let completedTasks: any[] = [];
   let unfinishedTasks: any[] = [];
   let missedTasks: any[] = [];
 
-  if (guildConfig?.googleCalendar) {
-    const userCalendars = Object.entries(guildConfig.googleCalendar)
-      .filter(([, cal]: [string, any]) => cal.userId === userId)
-      .map(([label, cal]: [string, any]) => ({ ...cal, label }));
+  const allCalendarEvents = guildId
+    ? await getUserTasks(guildId, userId, startOfDay, endOfDay).catch(error => {
+        console.error('Error fetching tasks for summary:', error);
+        return [];
+      })
+    : [];
 
-    const allCalendarEvents: any[] = [];
-    if (userCalendars.length > 0) {
-      try {
-        const { getCalendarClient } = require('./googleAuth');
-        const calendar = await getCalendarClient();
+  // Group events by title (recurring/multiple instances of the same task)
+  const tasksByTitle = new Map<string, any[]>();
+  for (const event of allCalendarEvents) {
+    const task = { id: event.id, summary: event.name, start: event.start };
+    if (!tasksByTitle.has(event.name)) tasksByTitle.set(event.name, []);
+    tasksByTitle.get(event.name)!.push(task);
+  }
 
-        for (const userCal of userCalendars) {
-          try {
-            const response = await calendar.events.list({
-              calendarId: userCal.calendarId,
-              timeMin: startOfDay.toISOString(),
-              timeMax: endOfDay.toISOString(),
-              singleEvents: true,
-              orderBy: 'startTime',
-            });
+  for (const [title, events] of tasksByTitle.entries()) {
+    const taskSessions = sessions.filter(s => events.some(e => e.id === s.task_id));
 
-            if (response.data.items) {
-              allCalendarEvents.push(...response.data.items.map((e: any) => ({
-                id: e.id,
-                summary: e.summary || 'Untitled',
-                start: e.start?.dateTime || e.start?.date,
-              })));
-            }
-          } catch (error) {
-            console.error(`Error fetching calendar events for ${userCal.label}:`, error);
-          }
-        }
-      } catch (error) {
-        console.error('Error initializing calendar client for summary:', error);
+    if (taskSessions.length === 0) {
+      const pastEvents = events.filter(e => new Date(e.start) < now);
+      if (pastEvents.length > 0) {
+        missedTasks.push({ summary: title, start: pastEvents[0].start });
       }
-    }
-
-    // Group events by title (recurring/multiple instances of the same task)
-    const tasksByTitle = new Map<string, any[]>();
-    for (const event of allCalendarEvents) {
-      if (!tasksByTitle.has(event.summary)) tasksByTitle.set(event.summary, []);
-      tasksByTitle.get(event.summary)!.push(event);
-    }
-
-    for (const [title, events] of tasksByTitle.entries()) {
-      const taskSessions = sessions.filter(s => events.some(e => e.id === s.task_id));
-
-      if (taskSessions.length === 0) {
-        const pastEvents = events.filter(e => new Date(e.start) < now);
-        if (pastEvents.length > 0) {
-          missedTasks.push({ summary: title, start: pastEvents[0].start });
-        }
-      } else {
-        const totalDuration = taskSessions.reduce((sum, s) => sum + getSessionDurationMinutes(s, now), 0);
-        const anyCompleted = taskSessions.some(s => s.completion_type === 'finished');
-        const isLate = isLateForTaskGroup(taskSessions, events, now);
-        const taskInfo = {
-          summary: title.length > 20 ? title.substring(0, 17) + '...' : title,
-          duration: totalDuration,
-          isLate,
-        };
-        if (anyCompleted) completedTasks.push(taskInfo);
-        else unfinishedTasks.push(taskInfo);
-      }
+    } else {
+      const totalDuration = taskSessions.reduce((sum, s) => sum + getSessionDurationMinutes(s, now), 0);
+      const anyCompleted = taskSessions.some(s => s.completion_type === 'finished');
+      const isLate = isLateForTaskGroup(taskSessions, events, now);
+      const taskInfo = {
+        summary: title.length > 20 ? title.substring(0, 17) + '...' : title,
+        duration: totalDuration,
+        isLate,
+      };
+      if (anyCompleted) completedTasks.push(taskInfo);
+      else unfinishedTasks.push(taskInfo);
     }
   }
 

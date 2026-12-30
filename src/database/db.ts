@@ -95,6 +95,9 @@ function createTables(): void {
         last_summary_date TEXT,
         dm_summary_enabled BOOLEAN DEFAULT 0,
         last_productivity_review_date TEXT,
+        productivity_threshold_mode TEXT DEFAULT 'percent',
+        productivity_threshold_percent REAL DEFAULT 10,
+        productivity_threshold_stdev_multiplier REAL DEFAULT 1,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
@@ -115,58 +118,6 @@ function createTables(): void {
         change_group_id TEXT,
         justification TEXT,
         justification_message_id TEXT,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-
-    // Habit submissions table - tracks daily habit tracker submissions
-    db.run(`
-      CREATE TABLE IF NOT EXISTS habit_submissions (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id TEXT NOT NULL,
-        guild_id TEXT NOT NULL,
-        submission_time DATETIME NOT NULL,
-        image_url TEXT NOT NULL,
-        tokens_earned INTEGER DEFAULT 0,
-        is_late BOOLEAN DEFAULT 0,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-
-    // User tokens table - tracks token balances
-    db.run(`
-      CREATE TABLE IF NOT EXISTS user_tokens (
-        user_id TEXT NOT NULL,
-        guild_id TEXT NOT NULL,
-        tokens INTEGER DEFAULT 0,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (user_id, guild_id)
-      )
-    `);
-
-    // Habit settings table - user configuration for habit submission times
-    db.run(`
-      CREATE TABLE IF NOT EXISTS habit_settings (
-        user_id TEXT NOT NULL,
-        guild_id TEXT NOT NULL,
-        early_time_minutes INTEGER,
-        late_time_minutes INTEGER,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (user_id, guild_id)
-      )
-    `);
-
-    // Token spending table - tracks token expenditures
-    db.run(`
-      CREATE TABLE IF NOT EXISTS token_spending (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id TEXT NOT NULL,
-        guild_id TEXT NOT NULL,
-        amount INTEGER NOT NULL,
-        reason TEXT,
-        spent_at DATETIME NOT NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     `);
@@ -281,13 +232,39 @@ function createTables(): void {
       )
     `);
 
+    // Weekly STOP / START / CONTINUE self-regulation plans
+    db.run(`
+      CREATE TABLE IF NOT EXISTS weekly_self_regulation (
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        week_start TEXT NOT NULL,
+        stop_items TEXT NOT NULL,
+        start_items TEXT NOT NULL,
+        continue_items TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, guild_id, week_start)
+      )
+    `);
+
+    // Tracks the Monday reminder and Tuesday ping for missing weekly plans
+    db.run(`
+      CREATE TABLE IF NOT EXISTS self_regulation_prompts (
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        week_start TEXT NOT NULL,
+        prompted_at TEXT NOT NULL,
+        pinged INTEGER DEFAULT 0,
+        PRIMARY KEY (user_id, guild_id, week_start)
+      )
+    `);
+
     // Indexes for the queries that run on every session/paginated stats view
     db.run('CREATE INDEX IF NOT EXISTS idx_sessions_user_join ON sessions(user_id, join_time)');
     db.run('CREATE INDEX IF NOT EXISTS idx_sessions_open ON sessions(user_id, leave_time)');
     db.run('CREATE INDEX IF NOT EXISTS idx_sessions_join_time ON sessions(join_time)');
     db.run('CREATE INDEX IF NOT EXISTS idx_breaks_user_start ON breaks(user_id, start_time)');
     db.run('CREATE INDEX IF NOT EXISTS idx_calendar_changes_user_detected ON calendar_changes(user_id, detected_at)');
-    db.run('CREATE INDEX IF NOT EXISTS idx_habit_submissions_user ON habit_submissions(user_id, guild_id, submission_time)');
     db.run('CREATE INDEX IF NOT EXISTS idx_fleeting_notes_user_status ON fleeting_notes(user_id, status)');
     db.run('CREATE INDEX IF NOT EXISTS idx_accountability_links_user ON accountability_links(user_id, status)');
     db.run('CREATE INDEX IF NOT EXISTS idx_accountability_links_partner ON accountability_links(partner_user_id, status)');
@@ -318,12 +295,19 @@ function createTables(): void {
             else console.log('Added dm_summary_enabled column to user_settings');
           });
         }
-        const hasLastProductivityReview = columns.some(col => col.name === 'last_productivity_review_date');
-        if (!hasLastProductivityReview) {
-          db.run("ALTER TABLE user_settings ADD COLUMN last_productivity_review_date TEXT", (err) => {
-            if (err) console.error('Error adding last_productivity_review_date column:', err);
-            else console.log('Added last_productivity_review_date column to user_settings');
-          });
+        const addColumns: Array<[string, string]> = [
+          ['last_productivity_review_date', 'TEXT'],
+          ['productivity_threshold_mode', "TEXT DEFAULT 'percent'"],
+          ['productivity_threshold_percent', 'REAL DEFAULT 10'],
+          ['productivity_threshold_stdev_multiplier', 'REAL DEFAULT 1'],
+        ];
+        for (const [column, definition] of addColumns) {
+          if (!columns.some(col => col.name === column)) {
+            db.run(`ALTER TABLE user_settings ADD COLUMN ${column} ${definition}`, (err) => {
+              if (err) console.error(`Error adding ${column} column:`, err);
+              else console.log(`Added ${column} column to user_settings`);
+            });
+          }
         }
       }
     });

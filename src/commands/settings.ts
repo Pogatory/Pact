@@ -77,6 +77,37 @@ export const data = new SlashCommandBuilder()
       .addBooleanOption(opt =>
         opt.setName('dm').setDescription('Send summaries in private DMs instead of your personal channel').setRequired(false)
       )
+  )
+  .addSubcommand(sub =>
+    sub
+      .setName('productivity')
+      .setDescription('Show or configure weekly productivity improvement thresholds')
+      .addStringOption(opt =>
+        opt
+          .setName('mode')
+          .setDescription('How the neutral "unchanged" band is calculated')
+          .setRequired(false)
+          .addChoices(
+            { name: 'Percent of average weekly focus', value: 'percent' },
+            { name: 'Standard deviation of daily focus', value: 'stdev' }
+          )
+      )
+      .addNumberOption(opt =>
+        opt
+          .setName('percent')
+          .setDescription('Percent threshold for unchanged (default 10) ')
+          .setRequired(false)
+          .setMinValue(0)
+          .setMaxValue(1000)
+      )
+      .addNumberOption(opt =>
+        opt
+          .setName('stdev_multiplier')
+          .setDescription('Stdev multiplier for unchanged band (default 1)')
+          .setRequired(false)
+          .setMinValue(0.1)
+          .setMaxValue(10)
+      )
   );
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -258,6 +289,77 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       });
 
       console.log(`📊 Configured daily summary for ${interaction.user.username} at ${time} ${timezone}`);
+      return;
+    }
+
+    if (sub === 'productivity') {
+      const settings = await dbGet<any>(
+        db,
+        'SELECT * FROM user_settings WHERE user_id = ?',
+        [userId]
+      );
+      const mode = interaction.options.getString('mode');
+      const percent = interaction.options.getNumber('percent');
+      const stdevMultiplier = interaction.options.getNumber('stdev_multiplier');
+
+      if (mode === null && percent === null && stdevMultiplier === null) {
+        const currentMode = settings?.productivity_threshold_mode === 'stdev' ? 'stdev' : 'percent';
+        const currentPercent =
+          settings?.productivity_threshold_percent !== null &&
+          settings?.productivity_threshold_percent !== undefined &&
+          Number.isFinite(Number(settings.productivity_threshold_percent))
+            ? Number(settings.productivity_threshold_percent)
+            : 10;
+        const currentMultiplier =
+          settings?.productivity_threshold_stdev_multiplier !== null &&
+          settings?.productivity_threshold_stdev_multiplier !== undefined &&
+          Number.isFinite(Number(settings.productivity_threshold_stdev_multiplier))
+            ? Number(settings.productivity_threshold_stdev_multiplier)
+            : 1;
+        await interaction.editReply({
+          content:
+            `Weekly productivity threshold:\n` +
+            `Mode: ${currentMode}\n` +
+            `Percent: ${currentPercent}%\n` +
+            `Stdev multiplier: ${currentMultiplier}`,
+        });
+        return;
+      }
+
+      const nextMode = mode ?? (settings?.productivity_threshold_mode === 'stdev' ? 'stdev' : 'percent');
+      const existingPercent =
+        settings?.productivity_threshold_percent !== null &&
+        settings?.productivity_threshold_percent !== undefined &&
+        Number.isFinite(Number(settings.productivity_threshold_percent))
+          ? Number(settings.productivity_threshold_percent)
+          : 10;
+      const existingMultiplier =
+        settings?.productivity_threshold_stdev_multiplier !== null &&
+        settings?.productivity_threshold_stdev_multiplier !== undefined &&
+        Number.isFinite(Number(settings.productivity_threshold_stdev_multiplier))
+          ? Number(settings.productivity_threshold_stdev_multiplier)
+          : 1;
+      const nextPercent = percent ?? existingPercent;
+      const nextMultiplier = stdevMultiplier ?? existingMultiplier;
+      await dbRun(
+        db,
+        `INSERT INTO user_settings (user_id, guild_id, productivity_threshold_mode, productivity_threshold_percent, productivity_threshold_stdev_multiplier, updated_at)
+         VALUES (?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(user_id) DO UPDATE SET
+           guild_id = excluded.guild_id,
+           productivity_threshold_mode = excluded.productivity_threshold_mode,
+           productivity_threshold_percent = excluded.productivity_threshold_percent,
+           productivity_threshold_stdev_multiplier = excluded.productivity_threshold_stdev_multiplier,
+           updated_at = datetime('now')`,
+        [userId, guildId, nextMode, nextPercent, nextMultiplier]
+      );
+      await interaction.editReply({
+        content:
+          `✅ Weekly productivity threshold updated:\n` +
+          `Mode: ${nextMode}\n` +
+          `Percent: ${nextPercent}%\n` +
+          `Stdev multiplier: ${nextMultiplier}`,
+      });
       return;
     }
 

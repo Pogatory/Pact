@@ -1,8 +1,8 @@
 import { getDb } from '../database/db';
 import { dbAll, dbGet } from '../database/helpers';
-import { getSessionPolicy, loadConfig } from '../utils/config';
+import { getSessionPolicy } from '../utils/config';
 import { isLateForEvent } from '../utils/lateDetection';
-import { getCalendarEvents } from './calendarService';
+import { getUserTasks } from './taskService';
 import {
   addDaysToDateKey,
   getDateKeyInTimeZone,
@@ -499,28 +499,20 @@ export async function getCompletionHeatmap(
     [userId, policy.minMinutes, policy.maxMinutes, rangeStart.toISOString(), rangeEnd.toISOString()]
   );
 
-  // Load calendar events in range from the user's linked calendars
+  // Load tasks in range (Notion when connected, otherwise Google Calendar)
   let calendarEvents: Array<{ id: string; summary: string; start: Date; end: Date }> = [];
-  try {
-    const guildConfig = guildId ? loadConfig().guilds[guildId] : undefined;
-    const calendars = guildConfig?.googleCalendar
-      ? Object.values(guildConfig.googleCalendar).filter(cal => cal.userId === userId)
-      : [];
-    for (const cal of calendars) {
-      try {
-        const events = await getCalendarEvents(cal.calendarId, rangeStart, rangeEnd);
-        calendarEvents.push(...events.map(e => ({
-          id: e.id,
-          summary: e.summary,
-          start: e.start,
-          end: e.end,
-        })));
-      } catch (error) {
-        console.error(`Error fetching calendar events for heatmap (${cal.calendarId}):`, error);
-      }
+  if (guildId) {
+    try {
+      const tasks = await getUserTasks(guildId, userId, rangeStart, rangeEnd);
+      calendarEvents = tasks.map(task => ({
+        id: task.id,
+        summary: task.name,
+        start: task.start,
+        end: task.end,
+      }));
+    } catch (error) {
+      console.error('Error fetching tasks for heatmap:', error);
     }
-  } catch (error) {
-    console.error('Error loading calendar config for heatmap:', error);
   }
 
   const dayMap = new Map<string, { tasks: number; score: number }>();

@@ -182,6 +182,50 @@ export async function getActiveHabits(userId: string, guildId: string): Promise<
   );
 }
 
+export async function findActiveHabit(
+  userId: string,
+  guildId: string,
+  lookup: { id?: number | null; name?: string | null }
+): Promise<HabitRow | undefined> {
+  const db = getDb();
+  if (typeof lookup.id === 'number' && Number.isFinite(lookup.id)) {
+    const byId = await dbGet<HabitRow>(
+      db,
+      'SELECT * FROM habit_definitions WHERE id = ? AND user_id = ? AND guild_id = ? AND active = 1',
+      [Math.floor(lookup.id), userId, guildId]
+    );
+    if (byId) return byId;
+  }
+  if (typeof lookup.name === 'string' && lookup.name.trim()) {
+    return dbGet<HabitRow>(
+      db,
+      'SELECT * FROM habit_definitions WHERE user_id = ? AND guild_id = ? AND active = 1 AND lower(name) = lower(?) LIMIT 1',
+      [userId, guildId, lookup.name.trim()]
+    );
+  }
+  return undefined;
+}
+
+export async function updateHabit(
+  habit: HabitRow,
+  changes: { name?: string; description?: string | null; completionTimeMinutes?: number | null }
+): Promise<void> {
+  await dbRun(
+    getDb(),
+    `UPDATE habit_definitions
+     SET name = ?, description = ?, completion_time_minutes = ?, updated_at = datetime('now')
+     WHERE id = ?`,
+    [
+      changes.name ?? habit.name,
+      changes.description !== undefined ? changes.description : habit.description ?? null,
+      changes.completionTimeMinutes !== undefined
+        ? changes.completionTimeMinutes
+        : habit.completion_time_minutes ?? null,
+      habit.id,
+    ]
+  );
+}
+
 export async function removeHabit(userId: string, guildId: string, habitId: number): Promise<boolean> {
   const result = await dbRun(
     getDb(),
@@ -235,12 +279,9 @@ export async function completeHabit(params: {
 
   const actualMinutes = getMinutesOfDayInTimeZone(now, timezone);
   const scheduledMinutes = habit.completion_time_minutes;
-
   const decision = await evaluateCustomHabitCompletion({
     habitName: habit.name,
     description: habit.description,
-    scheduledMinutes,
-    actualMinutes,
     attachment: attachment ?? null,
   });
 
@@ -254,15 +295,11 @@ export async function completeHabit(params: {
     };
   }
 
-  let onTime: boolean | null = null;
-  if (scheduledMinutes !== null && scheduledMinutes !== undefined) {
-    if (decision.onTime !== null) {
-      onTime = decision.onTime;
-    } else {
-      // Deterministic fallback if the decision model is unavailable.
-      onTime = actualMinutes <= Number(scheduledMinutes) + 5;
-    }
-  }
+  // The 5-minute grace window is deterministic; the decision model only checks proof images.
+  const onTime: boolean | null =
+    scheduledMinutes !== null && scheduledMinutes !== undefined
+      ? actualMinutes <= Number(scheduledMinutes) + 5
+      : null;
 
   await dbRun(
     db,
@@ -304,7 +341,6 @@ export async function completeHabit(params: {
   let message = `Completed habit "${habit.name}". Streak: ${habit.current_streak}.`;
   if (onTime === true) message += ' Marked on time.';
   message += lateNote;
-  if (decision.proofValid === false) message = `Could not verify proof for "${habit.name}".`;
 
   return {
     ok: true,

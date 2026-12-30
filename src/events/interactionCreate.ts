@@ -41,6 +41,15 @@ export async function execute(interaction: Interaction): Promise<void> {
         await interaction.reply(errorMessage);
       }
     }
+  } else if (interaction.isAutocomplete()) {
+    const command = (interaction.client as any).commands.get(interaction.commandName);
+    if (command?.autocomplete) {
+      try {
+        await command.autocomplete(interaction);
+      } catch (error) {
+        console.error(`Error in ${interaction.commandName} autocomplete:`, error);
+      }
+    }
   } else if (interaction.isStringSelectMenu()) {
     if (interaction.customId === 'break_duration') {
       await handleBreakSelection(interaction);

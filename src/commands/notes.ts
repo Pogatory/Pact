@@ -1,4 +1,4 @@
-import { ChatInputCommandInteraction, EmbedBuilder, SlashCommandBuilder } from 'discord.js';
+import { AutocompleteInteraction, ChatInputCommandInteraction, EmbedBuilder, SlashCommandBuilder } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
 import { getUserTimeZone } from '../utils/timezone';
@@ -59,7 +59,7 @@ export const data = new SlashCommandBuilder()
       .setName('edit')
       .setDescription('Edit a note and its dates')
       .addIntegerOption(opt =>
-        opt.setName('id').setDescription('Note ID from /notes list').setRequired(true).setMinValue(1)
+        opt.setName('id').setDescription('Note ID (type to search)').setRequired(true).setMinValue(1).setAutocomplete(true)
       )
       .addStringOption(opt => opt.setName('content').setDescription('New note text').setRequired(false).setMaxLength(1000))
       .addStringOption(opt => opt.setName('reminder').setDescription('New reminder time, or "none"').setRequired(false))
@@ -80,7 +80,7 @@ export const data = new SlashCommandBuilder()
       .setName('complete')
       .setDescription('Mark a note as cleared')
       .addIntegerOption(opt =>
-        opt.setName('id').setDescription('Note ID from /notes list').setRequired(true).setMinValue(1)
+        opt.setName('id').setDescription('Note ID (type to search)').setRequired(true).setMinValue(1).setAutocomplete(true)
       )
   )
   .addSubcommand(sub =>
@@ -88,12 +88,51 @@ export const data = new SlashCommandBuilder()
       .setName('delete')
       .setDescription('Delete a note')
       .addIntegerOption(opt =>
-        opt.setName('id').setDescription('Note ID from /notes list').setRequired(true).setMinValue(1)
+        opt.setName('id').setDescription('Note ID (type to search)').setRequired(true).setMinValue(1).setAutocomplete(true)
       )
   )
   .addSubcommand(sub =>
     sub.setName('clear-completed').setDescription('Delete all cleared notes')
   );
+
+export async function autocomplete(interaction: AutocompleteInteraction): Promise<void> {
+  try {
+    if (!interaction.guildId) {
+      await interaction.respond([]);
+      return;
+    }
+    const focused = interaction.options.getFocused(true);
+    if (focused.name !== 'id') {
+      await interaction.respond([]);
+      return;
+    }
+    const query = String(focused.value ?? '').trim().toLowerCase();
+    const rows = await dbAll<any>(
+      getDb(),
+      `SELECT id, content, priority FROM fleeting_notes
+       WHERE user_id = ? AND status = 'active'
+       ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, created_at DESC
+       LIMIT 25`,
+      [interaction.user.id]
+    );
+    const choices = rows
+      .filter(
+        note =>
+          !query ||
+          String(note.id) === query ||
+          String(note.content).toLowerCase().includes(query) ||
+          `#${note.id} ${note.content}`.toLowerCase().includes(query)
+      )
+      .map(note => ({
+        name: `#${note.id} • ${String(note.content).replace(/\s+/g, ' ')}`.slice(0, 100),
+        value: note.id,
+      }));
+    await interaction.respond(choices);
+  } catch (error) {
+    console.error('Error in /notes autocomplete:', error);
+    await interaction.respond([]).catch(() => undefined);
+  }
+}
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
