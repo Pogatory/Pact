@@ -13,6 +13,9 @@ import {
   TextInputStyle,
 } from 'discord.js';
 import { getAuthUrl } from '../services/googleAuth';
+import { getDb } from '../database/db';
+import { dbGet } from '../database/helpers';
+import { buildDailySummaryMessage, sendToSummaryPlace } from '../services/summaryService';
 import { loadConfig, saveConfig } from '../utils/config';
 import { setErrorLoggerAdmin } from '../utils/errorLogger';
 
@@ -114,6 +117,11 @@ async function buildConfigPage(
         new ButtonBuilder().setCustomId('config_edit_calendar').setLabel('Calendar').setStyle(ButtonStyle.Primary)
       )
     );
+    rows.push(
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId('config_debug_summary').setLabel('Send Debug Summary').setStyle(ButtonStyle.Secondary)
+      )
+    );
   } else if (safePage === 1) {
     try {
       rows.push(
@@ -172,6 +180,9 @@ export async function handleConfigButton(interaction: ButtonInteraction): Promis
       textField('voice_channel_id', 'Focus voice channel ID', true, guild?.voiceChannelId ?? ''),
       textField('log_channel_id', 'Session log channel/thread ID (optional)', false, guild?.logChannelId ?? '')
     );
+  } else if (interaction.customId === 'config_debug_summary') {
+    modal.setCustomId('config_debug_summary_modal').setTitle('Send Debug Summary');
+    modal.addComponents(textField('user_id', 'User ID (leave empty for yourself)', false));
   } else if (interaction.customId === 'config_edit_calendar') {
     modal.setCustomId('config_calendar_modal').setTitle('Add or Remove Google Calendar');
     modal.addComponents(
@@ -243,6 +254,26 @@ export async function handleConfigModal(interaction: ModalSubmitInteraction): Pr
     if (log) config.guilds[guildId].logChannelId = log;
     saveConfig(config);
     await interaction.reply({ content: '✅ Channel setup updated.', ephemeral: true });
+    return;
+  }
+  if (interaction.customId === 'config_debug_summary_modal') {
+    const targetId = field('user_id') || interaction.user.id;
+    const userSettings = await dbGet<any>(getDb(), 'SELECT * FROM user_settings WHERE user_id = ?', [targetId]);
+    const settings = {
+      ...(userSettings ?? {}),
+      user_id: targetId,
+      guild_id: guildId,
+      timezone: userSettings?.timezone ?? 'UTC',
+      dm_summary_enabled: userSettings?.dm_summary_enabled ?? 0,
+    };
+    const message = await buildDailySummaryMessage(settings, { debug: true });
+    const sent = await sendToSummaryPlace(
+      interaction.client,
+      settings,
+      { embeds: message.embeds, files: message.files },
+      `<@${targetId}> (Debug summary requested by <@${interaction.user.id}>)`
+    );
+    await interaction.reply({ content: sent ? `✅ Debug summary sent for <@${targetId}>.` : '❌ Could not deliver debug summary (no DM or channel configured).', ephemeral: true });
     return;
   }
   if (interaction.customId === 'config_calendar_modal') {

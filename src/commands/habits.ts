@@ -24,10 +24,13 @@ import {
   updateHabit,
 } from '../services/customHabitService';
 import { getDateKeyInTimeZone, getUserTimeZone } from '../utils/timezone';
+import { Attachment } from 'discord.js';
 
 export const data = new SlashCommandBuilder()
   .setName('habits')
-  .setDescription('Custom habit tracker interface: view, add, edit, complete, or remove habits');
+  .setDescription('Custom habit tracker interface: view, add, edit, complete, or remove habits')
+  .addStringOption(opt => opt.setName('complete').setDescription('Optional: complete a habit by ID or name').setRequired(false))
+  .addAttachmentOption(opt => opt.setName('proof').setDescription('Optional proof image when using complete').setRequired(false));
 
 const textField = (id: string, label: string, required = false) =>
   new ActionRowBuilder<TextInputBuilder>().addComponents(
@@ -223,6 +226,19 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       return;
     }
     await interaction.deferReply({ ephemeral: true });
+    const completeTarget = interaction.options.getString('complete');
+    if (completeTarget) {
+      const proof = interaction.options.getAttachment('proof') as Attachment | null;
+      const numeric = Number(completeTarget);
+      const habit = await findActiveHabit(interaction.user.id, interaction.guildId, Number.isFinite(numeric) ? { id: numeric } : { name: completeTarget });
+      if (!habit) {
+        await interaction.editReply({ content: 'Habit not found.' });
+        return;
+      }
+      const result = await completeHabit({ userId: interaction.user.id, guildId: interaction.guildId, habitId: habit.id, attachment: proof ?? null });
+      await interaction.editReply({ content: result.message });
+      return;
+    }
     await interaction.editReply(await buildHabitsPanel(interaction.user.id, interaction.guildId));
   } catch (error) {
     console.error('Error in /habits command:', error);

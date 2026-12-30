@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 3.8.0
+**Version:** 3.8.1
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -17,7 +17,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 💡 **Voice Reminders**: Pings users 3–4 minutes after a scheduled task start (configurable) if they are not in the focus voice channel
 - ⚖️ **Calendar Change Justifications**: Detects deleted/renamed/rescheduled Google tasks and asks users to explain changes with `/justify`
 - 📊 **Daily Focus Summaries**: Per-user daily summary in a personal channel or private DMs with completed, unfinished, and missed tasks plus calendar changes
-- 🗒️ **Fleeting Notes**: Personal notes with optional reminder dates; reminders are sent in DMs with clear/delay buttons; ID options support autocomplete/search
+- 🗒️ **Fleeting Notes**: Personal notes with optional reminder dates; reminders are sent in DMs with clear/delay buttons
 - 🧑‍🤝‍🧑 **Server Names & Threads**: Uses server display names/nicknames with REST fallback, supports AI member lookup, and supports threads for summaries, notifications, AI chat, and session log channels
 - 🎯 **Custom Habit Tracker**: Per-user feature flag (`habitTrackingEnabled`) habit list with deadlines, streaks, optional proof-image verification, deterministic 5-minute grace, editing, and completion/removal by ID or name
 - 📈 **Weekly Productivity Reviews**: Once per week (not daily), delivered in the same place as the daily summary, classifies productivity as improved / relatively unchanged / declined using configurable percentage or standard-deviation thresholds, with a graph for improvements
@@ -51,7 +51,7 @@ Pact uses button/form interfaces for consolidated commands and keeps only non-ov
   - Page 2: Google Calendar connections and authorization link
   - Page 3: Notion connections
 - `/settings` - Personal multipage interface:
-  - Page 1: timezone, channel, daily summary, productivity settings (edited via forms)
+  - Page 1: timezone, **separate reminder channel and daily-summary/weekly-review channel**, daily summary ({time, timezone, private DM toggle}), and productivity settings. Channel/thread fields accept names (with or without #) or IDs.
   - Page 2: feature flag toggle buttons
   - Page 3: Notion connect/disconnect forms
 - `/habits` - Habit tracker interface with add/edit/complete/remove buttons and forms

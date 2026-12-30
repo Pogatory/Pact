@@ -346,7 +346,7 @@ export async function sendToSummaryPlace(
   payload: SummaryPlacePayload,
   channelContent?: string
 ): Promise<boolean> {
-  const summaryChannelId = userSettings.personal_channel_id || userSettings.daily_summary_channel_id;
+  const summaryChannelId = userSettings.daily_summary_channel_id || userSettings.personal_channel_id;
   const dmEnabled = Boolean(
     Number(userSettings.dm_summary_enabled) || userSettings.dm_summary_enabled === true
   );

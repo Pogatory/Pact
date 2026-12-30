@@ -33,6 +33,27 @@ async function getUserSettings(userId: string) {
   return dbGet<any>(getDb(), 'SELECT * FROM user_settings WHERE user_id = ?', [userId]);
 }
 
+async function resolveChannelByName(interaction: ButtonInteraction | ModalSubmitInteraction, input: string): Promise<string | null> {
+  const guild = interaction.guild;
+  if (!guild) return null;
+  const cleaned = input.trim().replace(/^#/, '').toLowerCase();
+  if (!cleaned) return null;
+  if (/^\d+$/.test(cleaned)) {
+    const byId = guild.channels.cache.get(cleaned) || await guild.channels.fetch(cleaned).catch(() => null);
+    if (byId) return byId.id;
+  }
+  const match = (list: any[]) => list.find(ch => ch && ch.name && ch.name.toLowerCase() === cleaned)
+    || list.find(ch => ch && ch.name && ch.name.toLowerCase().includes(cleaned));
+  const cached = match(Array.from(guild.channels.cache.values()) as any[]);
+  if (cached) return cached.id;
+  try {
+    const active = await guild.channels.fetchActiveThreads();
+    const thread = match(Array.from(active.threads.values()) as any[]);
+    if (thread) return thread.id;
+  } catch {}
+  return null;
+}
+
 export async function buildSettingsPage(
   interaction: ChatInputCommandInteraction | ButtonInteraction | ModalSubmitInteraction,
   userId: string,
@@ -44,20 +65,22 @@ export async function buildSettingsPage(
   let embed: EmbedBuilder;
 
   if (safePage === 0) {
-    const channelId = settings?.personal_channel_id || settings?.daily_summary_channel_id;
+    const reminderChannelId = settings?.personal_channel_id;
+    const summaryChannelId = settings?.daily_summary_channel_id;
     const dmEnabled = Boolean(Number(settings?.dm_summary_enabled));
     embed = new EmbedBuilder()
       .setColor(0x5865f2)
       .setTitle('⚙️ Personal Settings')
       .addFields(
         { name: 'Timezone', value: settings?.timezone || 'UTC', inline: true },
-        { name: 'Personal channel', value: channelId ? `<#${channelId}>` : 'not configured', inline: true },
+        { name: 'Reminder channel', value: reminderChannelId ? `<#${reminderChannelId}>` : 'not configured', inline: true },
+        { name: 'Summary / weekly review channel', value: summaryChannelId ? `<#${summaryChannelId}>` : 'not configured', inline: true },
         {
           name: 'Daily summary',
           value: settings?.daily_summary_time
-            ? `${settings.daily_summary_time} • ${dmEnabled ? 'DMs' : channelId ? `<#${channelId}>` : 'no destination'}`
+            ? `${settings.daily_summary_time} • ${dmEnabled ? 'private DMs' : summaryChannelId ? `<#${summaryChannelId}>` : 'no destination'}`
             : 'not configured',
-          inline: true,
+          inline: false,
         },
         {
           name: 'Productivity threshold',
@@ -107,7 +130,8 @@ export async function buildSettingsPage(
     rows.push(
       new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId('settings_edit_timezone').setLabel('Timezone').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('settings_edit_channel').setLabel('Channel').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('settings_edit_channel').setLabel('Reminder Channel').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('settings_edit_summary_channel').setLabel('Summary Channel').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('settings_edit_summary').setLabel('Summary').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('settings_edit_productivity').setLabel('Productivity').setStyle(ButtonStyle.Primary)
       )
@@ -154,15 +178,17 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
     modal.setCustomId('settings_timezone_modal').setTitle('Set Timezone');
     modal.addComponents(textField('timezone', 'IANA timezone (e.g. America/New_York)', true, settings?.timezone || 'UTC'));
   } else if (interaction.customId === 'settings_edit_channel') {
-    modal.setCustomId('settings_channel_modal').setTitle('Set Personal Channel');
-    modal.addComponents(textField('channel_id', 'Channel or thread ID', true, settings?.personal_channel_id || ''));
+    modal.setCustomId('settings_channel_modal').setTitle('Set Reminder Channel');
+    modal.addComponents(textField('channel_name', 'Channel or thread name (or ID)', true));
+  } else if (interaction.customId === 'settings_edit_summary_channel') {
+    modal.setCustomId('settings_summary_channel_modal').setTitle('Set Summary Channel');
+    modal.addComponents(textField('channel_name', 'Channel or thread name (or ID)', true));
   } else if (interaction.customId === 'settings_edit_summary') {
     modal.setCustomId('settings_summary_modal').setTitle('Configure Daily Summary');
     modal.addComponents(
-      textField('time', 'Time HH:MM', false, settings?.daily_summary_time || '18:00'),
+      textField('time', 'Time HH:MM (optional)', false, settings?.daily_summary_time || '18:00'),
       textField('timezone', 'Timezone (optional)', false, settings?.timezone || ''),
-      textField('dm', 'Send in DMs (true/false)', false, Number(settings?.dm_summary_enabled) ? 'true' : 'false'),
-      textField('channel_id', 'Summary channel ID (optional)', false, settings?.daily_summary_channel_id || '')
+      textField('dm', 'Send summary in private DMs (true/false)', false, Number(settings?.dm_summary_enabled) ? 'true' : 'false')
     );
   } else if (interaction.customId === 'settings_edit_productivity') {
     modal.setCustomId('settings_productivity_modal').setTitle('Productivity Thresholds');
@@ -211,20 +237,35 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     return;
   }
   if (interaction.customId === 'settings_channel_modal') {
-    const channelId = field('channel_id');
-    if (!/^\d+$/.test(channelId)) {
-      await interaction.reply({ content: '❌ Invalid channel ID.', ephemeral: true });
+    const channelId = await resolveChannelByName(interaction, field('channel_name'));
+    if (!channelId) {
+      await interaction.reply({ content: '❌ Channel or thread not found. Use its name or ID.', ephemeral: true });
       return;
     }
     await dbRun(
       db,
-      `INSERT INTO user_settings (user_id, guild_id, personal_channel_id, daily_summary_channel_id, updated_at)
-       VALUES (?, ?, ?, ?, datetime('now'))
-       ON CONFLICT(user_id) DO UPDATE SET personal_channel_id = excluded.personal_channel_id,
-         daily_summary_channel_id = excluded.daily_summary_channel_id, updated_at = datetime('now')`,
-      [userId, guildId, channelId, channelId]
+      `INSERT INTO user_settings (user_id, guild_id, personal_channel_id, updated_at)
+       VALUES (?, ?, ?, datetime('now'))
+       ON CONFLICT(user_id) DO UPDATE SET personal_channel_id = excluded.personal_channel_id, updated_at = datetime('now')`,
+      [userId, guildId, channelId]
     );
-    await interaction.reply({ content: `✅ Personal channel set to <#${channelId}>.`, ephemeral: true });
+    await interaction.reply({ content: `✅ Reminder channel set to <#${channelId}>.`, ephemeral: true });
+    return;
+  }
+  if (interaction.customId === 'settings_summary_channel_modal') {
+    const channelId = await resolveChannelByName(interaction, field('channel_name'));
+    if (!channelId) {
+      await interaction.reply({ content: '❌ Channel or thread not found. Use its name or ID.', ephemeral: true });
+      return;
+    }
+    await dbRun(
+      db,
+      `INSERT INTO user_settings (user_id, guild_id, daily_summary_channel_id, updated_at)
+       VALUES (?, ?, ?, datetime('now'))
+       ON CONFLICT(user_id) DO UPDATE SET daily_summary_channel_id = excluded.daily_summary_channel_id, updated_at = datetime('now')`,
+      [userId, guildId, channelId]
+    );
+    await interaction.reply({ content: `✅ Summary / weekly review channel set to <#${channelId}>.`, ephemeral: true });
     return;
   }
   if (interaction.customId === 'settings_summary_modal') {
@@ -242,24 +283,16 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     }
     const dmRaw = field('dm').toLowerCase();
     const dm = dmRaw === 'true' ? 1 : dmRaw === 'false' ? 0 : Number(current?.dm_summary_enabled) ? 1 : 0;
-    const channelRaw = field('channel_id');
-    const channelId = channelRaw ? channelRaw : current?.daily_summary_channel_id ?? current?.personal_channel_id ?? null;
-    if (channelRaw && !/^\d+$/.test(channelRaw)) {
-      await interaction.reply({ content: '❌ Invalid channel ID.', ephemeral: true });
-      return;
-    }
     await dbRun(
       db,
-      `INSERT INTO user_settings (user_id, guild_id, daily_summary_time, personal_channel_id, daily_summary_channel_id, dm_summary_enabled, timezone, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      `INSERT INTO user_settings (user_id, guild_id, daily_summary_time, dm_summary_enabled, timezone, updated_at)
+       VALUES (?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(user_id) DO UPDATE SET
          daily_summary_time = excluded.daily_summary_time,
-         daily_summary_channel_id = excluded.daily_summary_channel_id,
-         personal_channel_id = COALESCE(excluded.personal_channel_id, user_settings.personal_channel_id),
          dm_summary_enabled = excluded.dm_summary_enabled,
          timezone = COALESCE(excluded.timezone, user_settings.timezone),
          updated_at = datetime('now')`,
-      [userId, guildId, time, current?.personal_channel_id ?? null, channelId, dm, tzRaw || current?.timezone || null]
+      [userId, guildId, time, dm, tzRaw || current?.timezone || null]
     );
     await interaction.reply({ content: `✅ Daily summary set to ${time} (DM: ${dm ? 'yes' : 'no'}).`, ephemeral: true });
     return;
