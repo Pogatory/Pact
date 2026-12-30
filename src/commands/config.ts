@@ -5,58 +5,28 @@ import {
   ButtonInteraction,
   ChatInputCommandInteraction,
   EmbedBuilder,
+  ModalBuilder,
+  ModalSubmitInteraction,
   PermissionFlagsBits,
   SlashCommandBuilder,
+  TextInputBuilder,
+  TextInputStyle,
 } from 'discord.js';
-import { execute as executeConfig } from '../services/configView';
-import { loadConfig } from '../utils/config';
-import { logError } from '../utils/errorLogger';
+import { getAuthUrl } from '../services/googleAuth';
+import { loadConfig, saveConfig } from '../utils/config';
+import { setErrorLoggerAdmin } from '../utils/errorLogger';
 
 const PAGE_COUNT = 3;
 
 export const data = new SlashCommandBuilder()
   .setName('config')
-  .setDescription('Multipage configuration overview, Google Calendar and Notion connections (Admin)')
-  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
-  .addStringOption(option =>
-    option
-      .setName('action')
-      .setDescription('Optional edit action (omit to view the multipage overview)')
-      .setRequired(false)
-      .addChoices(
-        { name: 'Show overview', value: 'show' },
-        { name: 'Edit AI chatbot', value: 'ai' },
-        { name: 'Edit reminder delay', value: 'reminder' },
-        { name: 'Set error-log admin', value: 'admin' },
-        { name: 'Send debug summary', value: 'debug-summary' },
-        { name: 'Shutdown bot', value: 'shutdown' }
-      )
-  )
-  .addBooleanOption(opt => opt.setName('enabled').setDescription('AI: enable or disable the chatbot').setRequired(false))
-  .addStringOption(opt => opt.setName('model').setDescription('AI: main chat model ID').setRequired(false))
-  .addStringOption(opt => opt.setName('decision_model').setDescription('AI: decision model ID').setRequired(false))
-  .addIntegerOption(opt => opt.setName('history_limit').setDescription('AI: recent messages read (1-100)').setRequired(false).setMinValue(1).setMaxValue(100))
-  .addIntegerOption(opt => opt.setName('follow_up_messages').setDescription('AI: messages considered after a ping (0-100)').setRequired(false).setMinValue(0).setMaxValue(100))
-  .addStringOption(opt =>
-    opt
-      .setName('reasoning')
-      .setDescription('AI: reasoning effort')
-      .setRequired(false)
-      .addChoices(
-        { name: 'Off', value: 'off' },
-        { name: 'Low', value: 'low' },
-        { name: 'Medium', value: 'medium' },
-        { name: 'High', value: 'high' }
-      )
-  )
-  .addIntegerOption(opt => opt.setName('max_tokens').setDescription('AI: maximum completion tokens (64-8192)').setRequired(false).setMinValue(64).setMaxValue(8192))
-  .addIntegerOption(opt => opt.setName('delay_minutes').setDescription('Reminder: minutes after task start (0-60)').setRequired(false).setMinValue(0).setMaxValue(60))
-  .addUserOption(opt => opt.setName('user').setDescription('Admin/debug-summary user').setRequired(false));
+  .setDescription('Multipage admin configuration interface (edits via buttons and forms)')
+  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 async function buildConfigPage(
-  interaction: ChatInputCommandInteraction | ButtonInteraction,
+  interaction: ChatInputCommandInteraction | ButtonInteraction | ModalSubmitInteraction,
   page: number
-): Promise<{ embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] }> {
+): Promise<{ embeds: EmbedBuilder[]; components: Array<ActionRowBuilder<ButtonBuilder>> }> {
   const config = loadConfig();
   const guildConfig = interaction.guildId ? config.guilds[interaction.guildId] : undefined;
   const safePage = ((page % PAGE_COUNT) + PAGE_COUNT) % PAGE_COUNT;
@@ -80,11 +50,10 @@ async function buildConfigPage(
           ].join('\n'),
         },
         {
-          name: 'Reminders & Sessions',
+          name: 'Reminders & Admin',
           value: [
             `Task-start reminder delay: ${config.reminderDelayMinutes} min`,
-            `Session policy: ${config.sessionPolicy?.minMinutes ?? 10}–${config.sessionPolicy?.maxMinutes ?? 300} min (archived)`,
-            `Error-log admin: ${config.adminUserId ?? 'not set'}`,
+            `Error-log admin: ${config.adminUserId ? `<@${config.adminUserId}>` : 'not set'}`,
           ].join('\n'),
         },
         {
@@ -107,10 +76,8 @@ async function buildConfigPage(
       .setTitle('📅 Google Calendar Connections')
       .setDescription(
         calendars.length
-          ? calendars
-              .map(([label, cal]) => `**${label}** — <@${cal.userId}>\nCalendar: \`${cal.calendarId}\``)
-              .join('\n\n')
-          : 'No Google Calendars configured yet. Use `/calendar add` to link one.'
+          ? calendars.map(([label, cal]) => `**${label}** — <@${cal.userId}>\nCalendar: \`${cal.calendarId}\``).join('\n\n')
+          : 'No Google Calendars configured yet. Use the Calendar button below to add one.'
       )
       .setFooter({ text: `Page 2 / ${PAGE_COUNT} • /config` });
   } else {
@@ -126,45 +93,201 @@ async function buildConfigPage(
                   `**${label}** — <@${cal.userId}>\nDatabase: \`${cal.databaseId}\` • Date: \`${cal.dateProperty ?? 'auto'}\` • Title: \`${cal.titleProperty ?? 'auto'}\``
               )
               .join('\n\n')
-          : 'No Notion databases connected yet. Use `/notion connect` to add one.'
+          : 'No Notion databases connected yet. Users connect via `/settings`.'
       )
       .setFooter({ text: `Page 3 / ${PAGE_COUNT} • /config` });
   }
 
-  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`config_page:${(safePage - 1 + PAGE_COUNT) % PAGE_COUNT}`)
-      .setLabel('Previous')
-      .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(`config_page:${(safePage + 1) % PAGE_COUNT}`)
-      .setLabel('Next')
-      .setStyle(ButtonStyle.Primary)
-  );
-  return { embeds: [embed], components: [row] };
+  const rows: Array<ActionRowBuilder<ButtonBuilder>> = [
+    new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(`config_page:${(safePage - 1 + PAGE_COUNT) % PAGE_COUNT}`).setLabel('Previous').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(`config_page:${(safePage + 1) % PAGE_COUNT}`).setLabel('Next').setStyle(ButtonStyle.Primary)
+    ),
+  ];
+  if (safePage === 0) {
+    rows.push(
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId('config_edit_ai').setLabel('Edit AI').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('config_edit_reminder').setLabel('Reminder').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('config_edit_admin').setLabel('Admin').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('config_edit_setup').setLabel('Setup').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('config_edit_calendar').setLabel('Calendar').setStyle(ButtonStyle.Primary)
+      )
+    );
+  } else if (safePage === 1) {
+    try {
+      rows.push(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder().setCustomId('config_edit_calendar').setLabel('Edit Calendar').setStyle(ButtonStyle.Primary),
+          new ButtonBuilder().setLabel('Calendar Auth').setStyle(ButtonStyle.Link).setURL(getAuthUrl())
+        )
+      );
+    } catch {
+      rows.push(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder().setCustomId('config_edit_calendar').setLabel('Edit Calendar').setStyle(ButtonStyle.Primary)
+        )
+      );
+    }
+  }
+  return { embeds: [embed], components: rows };
 }
 
-export async function handleConfigPageButton(interaction: ButtonInteraction): Promise<void> {
-  const page = Number(interaction.customId.split(':')[1]) || 0;
-  await interaction.update(await buildConfigPage(interaction, page));
+const textField = (id: string, label: string, required = false, value?: string) =>
+  new ActionRowBuilder<TextInputBuilder>().addComponents(
+    new TextInputBuilder()
+      .setCustomId(id)
+      .setLabel(label)
+      .setStyle(TextInputStyle.Short)
+      .setRequired(required)
+      .setValue(value ?? '')
+  );
+
+export async function handleConfigButton(interaction: ButtonInteraction): Promise<void> {
+  if (interaction.customId.startsWith('config_page:')) {
+    await interaction.update(await buildConfigPage(interaction, Number(interaction.customId.split(':')[1]) || 0));
+    return;
+  }
+  const config = loadConfig();
+  const modal = new ModalBuilder();
+  if (interaction.customId === 'config_edit_ai') {
+    modal.setCustomId('config_ai_modal').setTitle('Edit AI Chatbot');
+    modal.addComponents(
+      textField('enabled', 'Enabled (true/false)', true, String(Boolean(config.ai?.enabled))),
+      textField('model', 'Main model', false, config.ai?.model),
+      textField('decision_model', 'Decision model', false, config.ai?.decisionModel),
+      textField('history_limit', 'History limit (1-100)', false, String(config.ai?.historyLimit ?? 10)),
+      textField('follow_up_messages', 'Follow-up messages (0-100)', false, String(config.ai?.followUpMessages ?? 10))
+    );
+  } else if (interaction.customId === 'config_edit_reminder') {
+    modal.setCustomId('config_reminder_modal').setTitle('Edit Reminder Delay');
+    modal.addComponents(textField('delay_minutes', 'Delay minutes after task start (0-60)', true, String(config.reminderDelayMinutes)));
+  } else if (interaction.customId === 'config_edit_admin') {
+    modal.setCustomId('config_admin_modal').setTitle('Set Error-Log Admin');
+    modal.addComponents(textField('user_id', 'Admin Discord user ID', true, config.adminUserId ?? ''));
+  } else if (interaction.customId === 'config_edit_setup') {
+    const guild = interaction.guildId ? config.guilds[interaction.guildId] : undefined;
+    modal.setCustomId('config_setup_modal').setTitle('Setup Channels');
+    modal.addComponents(
+      textField('voice_channel_id', 'Focus voice channel ID', true, guild?.voiceChannelId ?? ''),
+      textField('log_channel_id', 'Session log channel/thread ID (optional)', false, guild?.logChannelId ?? '')
+    );
+  } else if (interaction.customId === 'config_edit_calendar') {
+    modal.setCustomId('config_calendar_modal').setTitle('Add or Remove Google Calendar');
+    modal.addComponents(
+      textField('action', 'Action: add or remove', true, 'add'),
+      textField('label', 'Calendar label', true, 'default'),
+      textField('calendar_id', 'Google Calendar ID (for add)', false),
+      textField('user_id', 'User ID (for add)', false)
+    );
+  } else {
+    await interaction.reply({ content: 'Unknown config action.', ephemeral: true });
+    return;
+  }
+  await interaction.showModal(modal);
+}
+
+export async function handleConfigModal(interaction: ModalSubmitInteraction): Promise<void> {
+  const config = loadConfig();
+  const guildId = interaction.guildId;
+  const field = (id: string) => interaction.fields.getTextInputValue(id).trim();
+
+  if (interaction.customId === 'config_ai_modal') {
+    const ai: any = config.ai ?? (config.ai = {} as any);
+    const enabledRaw = field('enabled').toLowerCase();
+    if (enabledRaw === 'true' || enabledRaw === 'false') ai.enabled = enabledRaw === 'true';
+    const model = field('model');
+    const decision = field('decision_model');
+    const history = Number(field('history_limit'));
+    const followUp = Number(field('follow_up_messages'));
+    if (model) ai.model = model;
+    if (decision) ai.decisionModel = decision;
+    if (Number.isFinite(history) && history >= 1) ai.historyLimit = Math.min(100, Math.floor(history));
+    if (Number.isFinite(followUp) && followUp >= 0) ai.followUpMessages = Math.min(100, Math.floor(followUp));
+    saveConfig(config);
+    await interaction.reply({ content: '✅ AI configuration updated.', ephemeral: true });
+    return;
+  }
+  if (interaction.customId === 'config_reminder_modal') {
+    const delay = Number(field('delay_minutes'));
+    if (!Number.isFinite(delay) || delay < 0 || delay > 60) {
+      await interaction.reply({ content: '❌ Delay must be 0-60 minutes.', ephemeral: true });
+      return;
+    }
+    config.reminderDelayMinutes = Math.floor(delay);
+    saveConfig(config);
+    await interaction.reply({ content: `✅ Reminder delay updated to ${config.reminderDelayMinutes} minute(s).`, ephemeral: true });
+    return;
+  }
+  if (interaction.customId === 'config_admin_modal') {
+    const userId = field('user_id');
+    if (!/^\d+$/.test(userId)) {
+      await interaction.reply({ content: '❌ Invalid user ID.', ephemeral: true });
+      return;
+    }
+    config.adminUserId = userId;
+    saveConfig(config);
+    setErrorLoggerAdmin(userId);
+    await interaction.reply({ content: `✅ Error-log admin set to <@${userId}>.`, ephemeral: true });
+    return;
+  }
+  if (interaction.customId === 'config_setup_modal') {
+    if (!guildId) {
+      await interaction.reply({ content: '❌ Server-only.', ephemeral: true });
+      return;
+    }
+    if (!config.guilds[guildId]) config.guilds[guildId] = {};
+    const voice = field('voice_channel_id');
+    const log = field('log_channel_id');
+    if (voice) config.guilds[guildId].voiceChannelId = voice;
+    if (log) config.guilds[guildId].logChannelId = log;
+    saveConfig(config);
+    await interaction.reply({ content: '✅ Channel setup updated.', ephemeral: true });
+    return;
+  }
+  if (interaction.customId === 'config_calendar_modal') {
+    if (!guildId) {
+      await interaction.reply({ content: '❌ Server-only.', ephemeral: true });
+      return;
+    }
+    const action = field('action').toLowerCase();
+    const label = field('label') || 'default';
+    if (!config.guilds[guildId]) config.guilds[guildId] = {};
+    if (action === 'remove') {
+      const calendars = config.guilds[guildId].googleCalendar;
+      if (calendars?.[label]) {
+        delete calendars[label];
+        if (Object.keys(calendars).length === 0) delete config.guilds[guildId].googleCalendar;
+        saveConfig(config);
+        await interaction.reply({ content: `✅ Removed calendar "${label}".`, ephemeral: true });
+      } else {
+        await interaction.reply({ content: `❌ No calendar "${label}" found.`, ephemeral: true });
+      }
+      return;
+    }
+    const calendarId = field('calendar_id');
+    const userId = field('user_id');
+    if (action !== 'add' || !calendarId || !/^\d+$/.test(userId)) {
+      await interaction.reply({ content: '❌ For add, provide calendar_id and numeric user_id.', ephemeral: true });
+      return;
+    }
+    if (!config.guilds[guildId].googleCalendar) config.guilds[guildId].googleCalendar = {};
+    config.guilds[guildId].googleCalendar![label] = { calendarId, userId };
+    saveConfig(config);
+    await interaction.reply({ content: `✅ Added calendar "${label}" for <@${userId}>.`, ephemeral: true });
+  }
 }
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
-    const action = interaction.options.getString('action');
-    if (action && action !== 'show') {
-      await executeConfig(interaction, action);
-      return;
-    }
     await interaction.deferReply({ ephemeral: true });
     await interaction.editReply(await buildConfigPage(interaction, 0));
   } catch (error) {
     console.error('Error in /config command:', error);
-    await logError(error instanceof Error ? error : new Error(String(error)), 'Config Command', false);
     if (interaction.replied || interaction.deferred) {
-      await interaction.editReply({ content: 'An error occurred while handling configuration.' }).catch(() => undefined);
+      await interaction.editReply({ content: '❌ An error occurred while handling configuration.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: 'An error occurred while handling configuration.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: '❌ An error occurred while handling configuration.', ephemeral: true }).catch(() => undefined);
     }
   }
 }

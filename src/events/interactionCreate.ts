@@ -11,8 +11,11 @@ import { completeSession, cancelSessionTimeout } from '../services/sessionServic
 import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
 import { handleStatsPageButton } from '../commands/stats';
-import { handleStatusPageButton } from '../commands/status';
-import { handleConfigPageButton } from '../commands/config';
+import { handleStatusPageButton, handleStatusModal } from '../commands/status';
+import { handleConfigButton, handleConfigModal } from '../commands/config';
+import { handleSettingsButton, handleSettingsModal } from '../commands/settings';
+import { handleHabitsButton, handleHabitsModal } from '../commands/habits';
+import { handleNotesButton, handleNotesModal } from '../commands/notes';
 import { handleNoteButton } from '../services/noteService';
 import { handleAccountabilityButton } from '../services/accountabilityService';
 import { formatTimeInTimeZone, getUserTimeZone } from '../utils/timezone';
@@ -65,14 +68,30 @@ export async function execute(interaction: Interaction): Promise<void> {
       await handleCustomBreakModal(interaction);
     } else if (interaction.customId.startsWith('weekly_plan_modal:')) {
       await handleWeeklyPlanModal(interaction);
+    } else if (interaction.customId.startsWith('status_')) {
+      await handleStatusModal(interaction);
+    } else if (interaction.customId.startsWith('config_')) {
+      await handleConfigModal(interaction);
+    } else if (interaction.customId.startsWith('settings_')) {
+      await handleSettingsModal(interaction);
+    } else if (interaction.customId.startsWith('habits_')) {
+      await handleHabitsModal(interaction);
+    } else if (interaction.customId.startsWith('notes_')) {
+      await handleNotesModal(interaction);
     }
   } else if (interaction.isButton()) {
     if (interaction.customId.startsWith('session_')) {
       await handleSessionButton(interaction);
-    } else if (interaction.customId.startsWith('status_page:')) {
+    } else if (interaction.customId.startsWith('status_')) {
       await handleStatusPageButton(interaction);
-    } else if (interaction.customId.startsWith('config_page:')) {
-      await handleConfigPageButton(interaction);
+    } else if (interaction.customId.startsWith('config_')) {
+      await handleConfigButton(interaction);
+    } else if (interaction.customId.startsWith('settings_')) {
+      await handleSettingsButton(interaction);
+    } else if (interaction.customId.startsWith('habits_')) {
+      await handleHabitsButton(interaction);
+    } else if (interaction.customId.startsWith('notes_')) {
+      await handleNotesButton(interaction);
     } else if (interaction.customId.startsWith('stats:')) {
       await handleStatsPageButton(interaction);
     } else if (interaction.customId.startsWith('note:')) {
@@ -124,7 +143,7 @@ async function handleSessionButton(interaction: ButtonInteraction): Promise<void
         'finished'
       );
       await interaction.editReply({
-        content: '✅ Session marked as completed! Use `/session upload` to add a screenshot if you have one.',
+        content: '✅ Session marked as completed! Use `/upload` to add a screenshot if you have one.',
       });
     } else if (action === 'stop') {
       await completeSession(

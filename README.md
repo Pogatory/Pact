@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 3.7.0
+**Version:** 3.8.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -38,72 +38,39 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 
 ## Commands
 
-Pact uses real multipage interfaces where content can be combined, and keeps action commands as top-level one-word commands.
+Pact uses button/form interfaces for consolidated commands and keeps only non-overlapping one-word commands.
+
+### Interfaces
+
+- `/status [user]` - Multipage overview:
+  - Page 1: today's progress
+  - Page 2: accountability partners, settings, and lockdown state, with buttons to invite/remove partners, edit accountability settings, and start/stop lockdown
+  - Page 3: server information and permissions
+- `/config` - Admin multipage interface:
+  - Page 1: general configuration with buttons/forms to edit AI, reminder delay, admin user, channel setup, and calendar settings
+  - Page 2: Google Calendar connections and authorization link
+  - Page 3: Notion connections
+- `/settings` - Personal multipage interface:
+  - Page 1: timezone, channel, daily summary, productivity settings (edited via forms)
+  - Page 2: feature flag toggle buttons
+  - Page 3: Notion connect/disconnect forms
+- `/habits` - Habit tracker interface with add/edit/complete/remove buttons and forms
+- `/notes` - Fleeting notes interface with add/edit/complete/delete/clear-completed buttons and forms
 
 ### Focus Sessions
 
-- `/finish [image]` - Mark your current session as completed, optionally attaching a proof screenshot
-- `/upload image:<file>` - Add/replace a screenshot for your most recent completed session
-- `/link` - Link your current session to a task from today (Notion if connected, otherwise Google Calendar)
+- `/finish [image]` - Complete current session with optional proof
+- `/upload image:<file>` - Add/replace screenshot for your most recent completed session
+- `/link` - Link current session to a task from today (Notion or Google Calendar)
 - `/justify reason:<text>` - Explain recent calendar task changes
 
-The old `/session stop`, `/session break`, and `/session modify` subcommands are archived in [`archive/commands/session.ts`](archive/commands/session.ts).
+### Other
 
-### Multipage Overviews
+- `/stats [user] [days]` - Focus statistics and session history (paginated)
+- `/shutdown` - Gracefully shut down the bot (admin only)
+- `/help` - Show commands and features
 
-- `/status [user]` - Multipage overview with:
-  - Page 1: Today's progress, focus/break time, tasks and missed tasks
-  - Page 2: Accountability partners, pending invites, settings, invite info, and lockdown status
-  - Page 3: Server information and bot permissions
-- `/config [action]` - Admin multipage overview with:
-  - Page 1: General configuration (AI, reminders, session policy, server channels)
-  - Page 2: Google Calendar connections
-  - Page 3: Notion database connections
-  - Optional `action` edits AI, reminder delay, admin user, debug summary, or shutdown
-
-### Stats, Accountability & Lockdown
-
-- `/stats [user] [days]` - Focus statistics, session history, and global daily stats (paginated)
-- `/accountability invite|partners|remove|config|status` - Manage accountability partners and conditions
-- `/lockdown start|stop|status` - Emergency productivity mode with stricter accountability
-
-### Habits & Weekly Self-Regulation
-
-- `/habits add name:<text> [completion_time:<HH:MM>] [description:<text>]` - Add a habit with an optional deadline (5-minute grace)
-- `/habits edit id:<n> [name] [description] [completion_time:<HH:MM|none>]` - Edit a habit
-- `/habits list` - View habits, streaks, consecutive misses, and today's status
-- `/habits complete [id:<n>] [name:<text>] [proof:<image>]` - Complete a habit today; optional proof can be checked by the decision model
-- `/habits remove [id:<n>] [name:<text>]` - Remove a habit by ID or name
-
-The habit tracker is a per-user feature flag (`habitTrackingEnabled`), disabled by default. Enable it with `/feature-flags feature:habitTrackingEnabled enabled:true`.
-
-Weekly productivity reviews include a **Set STOP / START / CONTINUE** button that opens a form. Each section needs at least one element (separate multiple items with commas, semicolons, or newlines); missing plans trigger a next-day ping in the same place as the daily summary. There is no separate `/weekly` command.
-
-Habit ID options support Discord autocomplete search (`#id • name`). Late completions use deterministic local time (deadline + 5 minutes). Missing a day subtracts 1 from the streak on the first failure; a second consecutive failure resets the streak to 0.
-
-### Notes
-
-- `/notes add|list|edit|complete|delete|clear-completed` - Manage fleeting notes
-  - `/notes add content:<text> [reminder:<time>] [priority:<low|medium|high>]` - Add a note with an optional reminder date (e.g. `in 2h`, `tomorrow 09:00`, `2026-01-02 18:30`)
-  - `/notes list [include_cleared:<true|false>]` - Post a visible compiled list of your notes
-  - `/notes edit id:<n> [content] [reminder] [priority]` - Edit a note; use `none` to clear the reminder
-  - `/notes complete id:<n>` / `/notes delete id:<n>` - Clear or delete a note (ID options support autocomplete/search by content)
-  - `/notes clear-completed` - Delete all cleared notes
-
-### Personal Settings
-
-- `/settings timezone [timezone:<IANA>] [reset:<true|false>]` - Show or set your timezone (defaults to UTC)
-- `/settings channel [channel:#channel-or-thread]` - Set the text channel **or thread** for personal reminders, summaries, and notifications
-- `/settings summary [time:<HH:MM>] [timezone:<IANA>] [dm:<true|false>] [channel:#channel-or-thread]` - Show or configure your daily summary time, delivery, and channel/thread
-- `/settings productivity [mode:<percent|stdev>] [percent:<n>] [stdev_multiplier:<n>]` - Configure weekly productivity thresholds
-- `/feature-flags [feature:<name>] [enabled:<true|false>]` - List or toggle personal features (habit tracker, voice reminder, justifications, weekly productivity review, self-regulation)
-
-### Setup & Administration (Admin only)
-
-- `/setup voice_channel:#voice [log_channel:#channel-or-thread]` - Configure focus voice and session log channels
-- `/calendar add|remove|list|auth` - Manage Google Calendar integration
-- `/notion connect|disconnect|list` - Connect a read-only Notion database as a user's task source
-- `/help` - Show a categorized list of commands and features
+The habit tracker is a per-user feature flag (`habitTrackingEnabled`), disabled by default. Enable it in `/settings` → Feature Flags.
 
 ## Installation
 

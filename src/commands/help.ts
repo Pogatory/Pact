@@ -4,42 +4,27 @@ const SECTIONS: Array<{ name: string; value: string }> = [
   {
     name: 'Focus sessions',
     value: [
-      '`/finish [image]` — complete active session (optional proof)',
-      '`/upload image` — add/replace a screenshot for your most recent completed session',
+      '`/finish [image]` — complete active session',
+      '`/upload image` — add/replace screenshot for last completed session',
       '`/link` — link active session to a calendar/Notion task',
       '`/justify reason` — explain recent calendar task changes',
     ].join('\n'),
   },
   {
-    name: 'Multipage overviews',
+    name: 'Interfaces',
     value: [
-      '`/status [user]` — pages for today\'s progress, accountability & lockdown, server info',
-      '`/config [action]` — pages for general config, Google Calendar, and Notion connections',
+      '`/status [user]` — multipage progress, accountability/lockdown, and server overview with action buttons',
+      '`/config` — admin multipage configuration with edit buttons/forms',
+      '`/settings` — personal settings, feature flags, and Notion connections with edit buttons/forms',
+      '`/habits` — habit tracker interface with add/edit/complete/remove forms',
+      '`/notes` — notes interface with add/edit/complete/delete buttons',
     ].join('\n'),
   },
   {
-    name: 'Stats & partners',
+    name: 'Other commands',
     value: [
       '`/stats [user] [days]` — focus statistics and history',
-      '`/accountability invite|partners|remove|config|status` — accountability partners',
-      '`/lockdown start|stop|status` — emergency lockdown mode',
-    ].join('\n'),
-  },
-  {
-    name: 'Habits & notes',
-    value: [
-      '`/habits add|edit|list|complete|remove` — custom habit tracker',
-      '`/notes add|list|edit|complete|delete|clear-completed` — fleeting notes',
-    ].join('\n'),
-  },
-  {
-    name: 'Settings & administration',
-    value: [
-      '`/settings timezone|channel|summary|productivity` — personal settings',
-      '`/feature-flags [feature] [enabled]` — personal feature flags (off by default)',
-      '`/setup` — focus voice/log channels',
-      '`/calendar add|remove|list|auth` — Google Calendar',
-      '`/notion connect|disconnect|list` — Notion task source',
+      '`/shutdown` — gracefully shut down the bot (admin)',
       '`/help` — this help menu',
     ].join('\n'),
   },
@@ -56,7 +41,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       .setTitle('Pact Commands')
       .setDescription('Habit contracts, focus sessions, accountability, and productivity tools.')
       .addFields(SECTIONS)
-      .setFooter({ text: 'Feature flags and habit tracking are off by default — opt in with /feature-flags.' })
+      .setFooter({ text: 'Feature flags and habit tracking are off by default — enable them in /settings.' })
       .setTimestamp();
 
     await interaction.reply({ embeds: [embed], ephemeral: true });

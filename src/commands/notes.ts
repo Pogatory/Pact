@@ -1,17 +1,26 @@
-import { AutocompleteInteraction, ChatInputCommandInteraction, EmbedBuilder, SlashCommandBuilder } from 'discord.js';
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ButtonInteraction,
+  ChatInputCommandInteraction,
+  EmbedBuilder,
+  ModalBuilder,
+  ModalSubmitInteraction,
+  SlashCommandBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+} from 'discord.js';
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
 import { getUserTimeZone } from '../utils/timezone';
 import { formatNoteDateTime, parseUserDateTime } from '../utils/timeParsing';
 
-const DATE_HELP =
-  'Use a date/time like `in 2h`, `tomorrow 09:00`, `2026-01-02 18:30`, `18:30`, or an ISO timestamp. Use `none` to clear.';
+const DATE_HELP = 'Use `in 2h`, `tomorrow 09:00`, `2026-01-02 18:30`, `18:30`, or `none`.';
 
-function parseDateInput(
-  value: string,
-  timezone: string
-): { ok: true; iso: string | null } | { ok: false } {
+function parseDateInput(value: string, timezone: string): { ok: true; iso: string | null } | { ok: false } {
   const trimmed = value.trim();
+  if (!trimmed) return { ok: true, iso: undefined as any };
   if (trimmed.toLowerCase() === 'none') return { ok: true, iso: null };
   const parsed = parseUserDateTime(trimmed, timezone);
   if (!parsed) return { ok: false };
@@ -20,117 +29,168 @@ function parseDateInput(
 
 export const data = new SlashCommandBuilder()
   .setName('notes')
-  .setDescription('Manage your fleeting notes and their reminders')
-  .addSubcommand(sub =>
-    sub
-      .setName('add')
-      .setDescription('Add a fleeting note')
-      .addStringOption(opt =>
-        opt.setName('content').setDescription('The note text').setRequired(true).setMaxLength(1000)
-      )
-      .addStringOption(opt =>
-        opt
-          .setName('reminder')
-          .setDescription('When to DM you a reminder with clear/delay options')
-          .setRequired(false)
-      )
-      .addStringOption(opt =>
-        opt
-          .setName('priority')
-          .setDescription('Note priority')
-          .setRequired(false)
-          .addChoices(
-            { name: 'Low', value: 'low' },
-            { name: 'Medium', value: 'medium' },
-            { name: 'High', value: 'high' }
-          )
-      )
-  )
-  .addSubcommand(sub =>
-    sub
-      .setName('list')
-      .setDescription('Show your notes as a visible list')
-      .addBooleanOption(opt =>
-        opt.setName('include_cleared').setDescription('Also show cleared notes').setRequired(false)
-      )
-  )
-  .addSubcommand(sub =>
-    sub
-      .setName('edit')
-      .setDescription('Edit a note and its dates')
-      .addIntegerOption(opt =>
-        opt.setName('id').setDescription('Note ID (type to search)').setRequired(true).setMinValue(1).setAutocomplete(true)
-      )
-      .addStringOption(opt => opt.setName('content').setDescription('New note text').setRequired(false).setMaxLength(1000))
-      .addStringOption(opt => opt.setName('reminder').setDescription('New reminder time, or "none"').setRequired(false))
-      .addStringOption(opt =>
-        opt
-          .setName('priority')
-          .setDescription('New priority')
-          .setRequired(false)
-          .addChoices(
-            { name: 'Low', value: 'low' },
-            { name: 'Medium', value: 'medium' },
-            { name: 'High', value: 'high' }
-          )
-      )
-  )
-  .addSubcommand(sub =>
-    sub
-      .setName('complete')
-      .setDescription('Mark a note as cleared')
-      .addIntegerOption(opt =>
-        opt.setName('id').setDescription('Note ID (type to search)').setRequired(true).setMinValue(1).setAutocomplete(true)
-      )
-  )
-  .addSubcommand(sub =>
-    sub
-      .setName('delete')
-      .setDescription('Delete a note')
-      .addIntegerOption(opt =>
-        opt.setName('id').setDescription('Note ID (type to search)').setRequired(true).setMinValue(1).setAutocomplete(true)
-      )
-  )
-  .addSubcommand(sub =>
-    sub.setName('clear-completed').setDescription('Delete all cleared notes')
+  .setDescription('Fleeting notes interface: view, add, edit, complete, delete, or clear completed notes');
+
+const textField = (id: string, label: string, required = false, style = TextInputStyle.Short) =>
+  new ActionRowBuilder<TextInputBuilder>().addComponents(
+    new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(style).setRequired(required)
   );
 
-export async function autocomplete(interaction: AutocompleteInteraction): Promise<void> {
-  try {
-    if (!interaction.guildId) {
-      await interaction.respond([]);
-      return;
-    }
-    const focused = interaction.options.getFocused(true);
-    if (focused.name !== 'id') {
-      await interaction.respond([]);
-      return;
-    }
-    const query = String(focused.value ?? '').trim().toLowerCase();
-    const rows = await dbAll<any>(
-      getDb(),
-      `SELECT id, content, priority FROM fleeting_notes
-       WHERE user_id = ? AND status = 'active'
-       ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, created_at DESC
-       LIMIT 25`,
-      [interaction.user.id]
+export async function buildNotesPanel(userId: string, guildId: string, includeCleared = false): Promise<{ embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] }> {
+  const timezone = await getUserTimeZone(userId, guildId);
+  const rows = await dbAll<any>(
+    getDb(),
+    `SELECT * FROM fleeting_notes WHERE user_id = ? ${includeCleared ? '' : "AND status = 'active'"}
+     ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, created_at DESC LIMIT 25`,
+    [userId]
+  );
+  const embed = new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle('📝 Fleeting Notes')
+    .setDescription(
+      rows.length
+        ? rows
+            .map(
+              note =>
+                `**#${note.id}** ${note.status === 'cleared' ? '(cleared) ' : ''}[${note.priority}] ${note.content}` +
+                (note.reminder_at ? `\n⏰ ${formatNoteDateTime(note.reminder_at, timezone)}` : '')
+            )
+            .join('\n\n')
+            .slice(0, 4096)
+        : 'No notes yet. Use the Add Note button.'
+    )
+    .setFooter({ text: includeCleared ? 'Showing active + cleared notes' : 'Showing active notes' });
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId('notes_add').setLabel('Add Note').setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId('notes_edit').setLabel('Edit Note').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('notes_complete').setLabel('Complete').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('notes_delete').setLabel('Delete').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId('notes_clear_completed').setLabel('Clear Completed').setStyle(ButtonStyle.Secondary)
+  );
+  return { embeds: [embed], components: [row] };
+}
+
+export async function handleNotesButton(interaction: ButtonInteraction): Promise<void> {
+  const userId = interaction.user.id;
+  const guildId = interaction.guildId!;
+  if (interaction.customId === 'notes_clear_completed') {
+    const result = await dbRun(getDb(), "DELETE FROM fleeting_notes WHERE user_id = ? AND status = 'cleared'", [userId]);
+    await interaction.update(await buildNotesPanel(userId, guildId));
+    return;
+  }
+  const modal = new ModalBuilder();
+  if (interaction.customId === 'notes_add') {
+    modal.setCustomId('notes_add_modal').setTitle('Add Note');
+    modal.addComponents(
+      textField('content', 'Note text', true, TextInputStyle.Paragraph),
+      textField('reminder', `Optional reminder (${DATE_HELP})`),
+      textField('priority', 'Priority: low, medium, high', false)
     );
-    const choices = rows
-      .filter(
-        note =>
-          !query ||
-          String(note.id) === query ||
-          String(note.content).toLowerCase().includes(query) ||
-          `#${note.id} ${note.content}`.toLowerCase().includes(query)
-      )
-      .map(note => ({
-        name: `#${note.id} • ${String(note.content).replace(/\s+/g, ' ')}`.slice(0, 100),
-        value: note.id,
-      }));
-    await interaction.respond(choices);
-  } catch (error) {
-    console.error('Error in /notes autocomplete:', error);
-    await interaction.respond([]).catch(() => undefined);
+  } else if (interaction.customId === 'notes_edit') {
+    modal.setCustomId('notes_edit_modal').setTitle('Edit Note');
+    modal.addComponents(
+      textField('id', 'Note ID', true),
+      textField('content', 'New note text (optional)', false, TextInputStyle.Paragraph),
+      textField('reminder', `New reminder or none (optional)`),
+      textField('priority', 'New priority (optional)')
+    );
+  } else if (interaction.customId === 'notes_complete') {
+    modal.setCustomId('notes_complete_modal').setTitle('Complete Note');
+    modal.addComponents(textField('id', 'Note ID', true));
+  } else if (interaction.customId === 'notes_delete') {
+    modal.setCustomId('notes_delete_modal').setTitle('Delete Note');
+    modal.addComponents(textField('id', 'Note ID', true));
+  } else {
+    await interaction.reply({ content: 'Unknown notes action.', ephemeral: true });
+    return;
+  }
+  await interaction.showModal(modal);
+}
+
+export async function handleNotesModal(interaction: ModalSubmitInteraction): Promise<void> {
+  const userId = interaction.user.id;
+  const guildId = interaction.guildId!;
+  const db = getDb();
+  const timezone = await getUserTimeZone(userId, guildId);
+  const field = (id: string) => interaction.fields.getTextInputValue(id).trim();
+
+  if (interaction.customId === 'notes_add_modal') {
+    const content = field('content');
+    if (!content) {
+      await interaction.reply({ content: 'Note content cannot be empty.', ephemeral: true });
+      return;
+    }
+    const reminderRaw = field('reminder');
+    let reminderIso: string | null = null;
+    if (reminderRaw) {
+      const parsed = parseDateInput(reminderRaw, timezone);
+      if (!parsed.ok) {
+        await interaction.reply({ content: `Invalid reminder date/time. ${DATE_HELP}`, ephemeral: true });
+        return;
+      }
+      reminderIso = parsed.iso;
+    }
+    const priorityRaw = field('priority').toLowerCase();
+    const priority = ['low', 'medium', 'high'].includes(priorityRaw) ? priorityRaw : 'medium';
+    const now = new Date().toISOString();
+    await dbRun(
+      db,
+      `INSERT INTO fleeting_notes (user_id, guild_id, content, priority, status, reminder_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+      [userId, guildId, content, priority, reminderIso, now, now]
+    );
+    await interaction.reply({ content: 'Added note.', ephemeral: true });
+    return;
+  }
+
+  if (interaction.customId === 'notes_edit_modal') {
+    const id = Number(field('id'));
+    if (!Number.isFinite(id)) {
+      await interaction.reply({ content: 'Invalid note ID.', ephemeral: true });
+      return;
+    }
+    const note = await dbGet<any>(db, 'SELECT * FROM fleeting_notes WHERE id = ? AND user_id = ?', [id, userId]);
+    if (!note) {
+      await interaction.reply({ content: `Note #${id} was not found.`, ephemeral: true });
+      return;
+    }
+    const content = field('content') || note.content;
+    const priorityRaw = field('priority').toLowerCase();
+    const priority = ['low', 'medium', 'high'].includes(priorityRaw) ? priorityRaw : note.priority;
+    const reminderRaw = field('reminder');
+    let reminderIso = note.reminder_at ?? null;
+    if (reminderRaw) {
+      const parsed = parseDateInput(reminderRaw, timezone);
+      if (!parsed.ok) {
+        await interaction.reply({ content: `Invalid reminder date/time. ${DATE_HELP}`, ephemeral: true });
+        return;
+      }
+      reminderIso = parsed.iso;
+    }
+    await dbRun(
+      db,
+      `UPDATE fleeting_notes SET content = ?, priority = ?, reminder_at = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+      [content, priority, reminderIso, new Date().toISOString(), id, userId]
+    );
+    await interaction.reply({ content: `Updated note #${id}.`, ephemeral: true });
+    return;
+  }
+
+  if (interaction.customId === 'notes_complete_modal') {
+    const id = Number(field('id'));
+    const result = await dbRun(
+      db,
+      `UPDATE fleeting_notes SET status = 'cleared', reminder_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?`,
+      [new Date().toISOString(), id, userId]
+    );
+    await interaction.reply({ content: result.changes > 0 ? `Cleared note #${id}.` : `Note #${id} was not found.`, ephemeral: true });
+    return;
+  }
+
+  if (interaction.customId === 'notes_delete_modal') {
+    const id = Number(field('id'));
+    const result = await dbRun(db, 'DELETE FROM fleeting_notes WHERE id = ? AND user_id = ?', [id, userId]);
+    await interaction.reply({ content: result.changes > 0 ? `Deleted note #${id}.` : `Note #${id} was not found.`, ephemeral: true });
   }
 }
 
@@ -140,200 +200,12 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       await interaction.reply({ content: 'This command can only be used in a server.', ephemeral: true });
       return;
     }
-
-    const sub = interaction.options.getSubcommand();
-    const db = getDb();
-    const userId = interaction.user.id;
-    const guildId = interaction.guildId;
-    const timezone = await getUserTimeZone(userId, guildId);
-
-    if (sub === 'add') {
-      const content = interaction.options.getString('content', true).trim();
-      if (!content) {
-        await interaction.reply({ content: 'Note content cannot be empty.', ephemeral: true });
-        return;
-      }
-      const reminderRaw = interaction.options.getString('reminder');
-      const priority = interaction.options.getString('priority') ?? 'medium';
-
-      let reminderIso: string | null = null;
-      if (reminderRaw) {
-        const parsed = parseDateInput(reminderRaw, timezone);
-        if (!parsed.ok) {
-          await interaction.reply({ content: `Invalid reminder date/time. ${DATE_HELP}`, ephemeral: true });
-          return;
-        }
-        reminderIso = parsed.iso;
-      }
-
-      const nowIso = new Date().toISOString();
-      const result = await dbRun(
-        db,
-        `INSERT INTO fleeting_notes
-         (user_id, guild_id, content, priority, status, reminder_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
-        [userId, guildId, content, priority, reminderIso, nowIso, nowIso]
-      );
-
-      const lines = [`Created note #${result.lastID}: ${content}`];
-      lines.push(`Priority: ${priority}`);
-      if (reminderIso) lines.push(`Reminder: ${formatNoteDateTime(reminderIso, timezone)} (DM with clear/delay buttons)`);
-      await interaction.reply({ content: lines.join('\n'), ephemeral: true });
-      return;
-    }
-
-    if (sub === 'list') {
-      const includeCleared = interaction.options.getBoolean('include_cleared') ?? false;
-      const rows = await dbAll<any>(
-        db,
-        `SELECT * FROM fleeting_notes
-         WHERE user_id = ? ${includeCleared ? '' : "AND status = 'active'"}
-         ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END,
-                  CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
-                  created_at DESC
-         LIMIT 20`,
-        [userId]
-      );
-
-      const embed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle('Fleeting Notes')
-        .setDescription(
-          rows.length === 0
-            ? 'No notes yet. Use `/notes add` to create one.'
-            : `Notes for <@${userId}> (${timezone})`
-        )
-        .setTimestamp();
-
-      for (const note of rows) {
-        const parts: string[] = [note.content];
-        if (note.status !== 'active') parts.push(`Status: ${note.status}`);
-        if (note.reminder_at) parts.push(`Reminder: ${formatNoteDateTime(note.reminder_at, timezone)}`);
-        embed.addFields({
-          name: `#${note.id} • ${String(note.priority || 'medium').toUpperCase()}`,
-          value: parts.join('\n').slice(0, 1024),
-          inline: false,
-        });
-      }
-
-      const count = await dbGet<{ count: number }>(
-        db,
-        `SELECT COUNT(*) as count FROM fleeting_notes
-         WHERE user_id = ? ${includeCleared ? '' : "AND status = 'active'"}`,
-        [userId]
-      );
-      if (count && count.count > rows.length) {
-        embed.setFooter({ text: `Showing ${rows.length} of ${count.count} notes` });
-      }
-
-      // Public reply so the compiled list is visible in the channel.
-      await interaction.reply({ embeds: [embed] });
-      return;
-    }
-
-    if (sub === 'edit') {
-      const noteId = interaction.options.getInteger('id', true);
-      const note = await dbGet<any>(
-        db,
-        'SELECT * FROM fleeting_notes WHERE id = ? AND user_id = ?',
-        [noteId, userId]
-      );
-      if (!note) {
-        await interaction.reply({ content: `Note #${noteId} was not found.`, ephemeral: true });
-        return;
-      }
-
-      const newContentRaw = interaction.options.getString('content');
-      if (newContentRaw !== null && !newContentRaw.trim()) {
-        await interaction.reply({ content: 'Note content cannot be empty.', ephemeral: true });
-        return;
-      }
-      const newContent = newContentRaw !== null ? newContentRaw.trim() : null;
-      const reminderRaw = interaction.options.getString('reminder');
-      const newPriority = interaction.options.getString('priority');
-
-      if (newContent === null && reminderRaw === null && newPriority === null) {
-        await interaction.reply({ content: 'No changes were provided.', ephemeral: true });
-        return;
-      }
-
-      let reminderIso = note.reminder_at ?? null;
-      if (reminderRaw !== null) {
-        const parsed = parseDateInput(reminderRaw, timezone);
-        if (!parsed.ok) {
-          await interaction.reply({ content: `Invalid reminder date/time. ${DATE_HELP}`, ephemeral: true });
-          return;
-        }
-        reminderIso = parsed.iso;
-      }
-
-      await dbRun(
-        db,
-        `UPDATE fleeting_notes
-         SET content = ?, priority = ?, reminder_at = ?, updated_at = ?
-         WHERE id = ? AND user_id = ?`,
-        [
-          newContent !== null ? newContent : note.content,
-          newPriority ?? note.priority,
-          reminderIso,
-          new Date().toISOString(),
-          noteId,
-          userId,
-        ]
-      );
-
-      await interaction.reply({ content: `Updated note #${noteId}.`, ephemeral: true });
-      return;
-    }
-
-    if (sub === 'complete') {
-      const noteId = interaction.options.getInteger('id', true);
-      const result = await dbRun(
-        db,
-        `UPDATE fleeting_notes
-         SET status = 'cleared', reminder_at = NULL, updated_at = ?
-         WHERE id = ? AND user_id = ?`,
-        [new Date().toISOString(), noteId, userId]
-      );
-      await interaction.reply({
-        content: result.changes > 0 ? `Cleared note #${noteId}.` : `Note #${noteId} was not found.`,
-        ephemeral: true,
-      });
-      return;
-    }
-
-    if (sub === 'delete') {
-      const noteId = interaction.options.getInteger('id', true);
-      const result = await dbRun(
-        db,
-        'DELETE FROM fleeting_notes WHERE id = ? AND user_id = ?',
-        [noteId, userId]
-      );
-      await interaction.reply({
-        content: result.changes > 0 ? `Deleted note #${noteId}.` : `Note #${noteId} was not found.`,
-        ephemeral: true,
-      });
-      return;
-    }
-
-    if (sub === 'clear-completed') {
-      const result = await dbRun(
-        db,
-        "DELETE FROM fleeting_notes WHERE user_id = ? AND status = 'cleared'",
-        [userId]
-      );
-      await interaction.reply({
-        content: `Deleted ${result.changes} cleared note(s).`,
-        ephemeral: true,
-      });
-      return;
-    }
-
-    await interaction.reply({ content: 'Unknown subcommand.', ephemeral: true });
+    await interaction.deferReply({ ephemeral: true });
+    await interaction.editReply(await buildNotesPanel(interaction.user.id, interaction.guildId));
   } catch (error) {
     console.error('Error in /notes command:', error);
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content: 'An error occurred while handling notes.', ephemeral: true }).catch(() => undefined);
+    if (interaction.deferred || interaction.replied) {
+      await interaction.editReply({ content: 'An error occurred while handling notes.' }).catch(() => undefined);
     } else {
       await interaction.reply({ content: 'An error occurred while handling notes.', ephemeral: true });
     }
