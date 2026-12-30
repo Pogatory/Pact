@@ -10,7 +10,9 @@ import { handleBreakSelection, startBreak } from '../services/breakService';
 import { completeSession, cancelSessionTimeout } from '../services/sessionService';
 import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
-import { handleStatsPageButton } from '../services/statsView';
+import { handleStatsPageButton } from '../commands/stats';
+import { handleStatusPageButton } from '../commands/status';
+import { handleConfigPageButton } from '../commands/config';
 import { handleNoteButton } from '../services/noteService';
 import { handleAccountabilityButton } from '../services/accountabilityService';
 import { formatTimeInTimeZone, getUserTimeZone } from '../utils/timezone';
@@ -67,6 +69,10 @@ export async function execute(interaction: Interaction): Promise<void> {
   } else if (interaction.isButton()) {
     if (interaction.customId.startsWith('session_')) {
       await handleSessionButton(interaction);
+    } else if (interaction.customId.startsWith('status_page:')) {
+      await handleStatusPageButton(interaction);
+    } else if (interaction.customId.startsWith('config_page:')) {
+      await handleConfigPageButton(interaction);
     } else if (interaction.customId.startsWith('stats:')) {
       await handleStatsPageButton(interaction);
     } else if (interaction.customId.startsWith('note:')) {

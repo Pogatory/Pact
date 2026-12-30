@@ -11,14 +11,18 @@ const SECTIONS: Array<{ name: string; value: string }> = [
     ].join('\n'),
   },
   {
-    name: 'Status',
+    name: 'Multipage overviews',
     value: [
-      '`/status today [user]` — today\'s task progress',
-      '`/status stats [user] [days]` — focus statistics and history',
-      '`/status partners` / `invite` / `remove` — accountability partners',
-      '`/status accountability` / `accountability-status` — accountability settings',
-      '`/status lockdown action:<start|stop|status> [duration]` — strict mode',
-      '`/status server` — server info and bot permissions',
+      '`/status [user]` — pages for today\'s progress, accountability & lockdown, server info',
+      '`/config [action]` — pages for general config, Google Calendar, and Notion connections',
+    ].join('\n'),
+  },
+  {
+    name: 'Stats & partners',
+    value: [
+      '`/stats [user] [days]` — focus statistics and history',
+      '`/accountability invite|partners|remove|config|status` — accountability partners',
+      '`/lockdown start|stop|status` — emergency lockdown mode',
     ].join('\n'),
   },
   {
@@ -29,22 +33,13 @@ const SECTIONS: Array<{ name: string; value: string }> = [
     ].join('\n'),
   },
   {
-    name: 'Settings (personal)',
+    name: 'Settings & administration',
     value: [
-      '`/settings timezone` — show/set your timezone',
-      '`/settings channel` — channel/thread for personal notifications',
-      '`/settings summary` — daily summary time, channel, and DM delivery',
-      '`/settings productivity` — weekly productivity thresholds',
-      '`/settings flags` — list/toggle personal feature flags (habits, voice reminder, etc.)',
-      '`/settings notion-connect|notion-disconnect|notion-list` — Notion task source',
-    ].join('\n'),
-  },
-  {
-    name: 'Administration',
-    value: [
-      '`/config show|ai|reminder|admin|debug-summary|shutdown` — bot configuration',
-      '`/config setup` — set focus voice channel and session log channel',
-      '`/config calendar-add|calendar-remove|calendar-list|calendar-auth` — Google Calendar',
+      '`/settings timezone|channel|summary|productivity` — personal settings',
+      '`/feature-flags [feature] [enabled]` — personal feature flags (off by default)',
+      '`/setup` — focus voice/log channels',
+      '`/calendar add|remove|list|auth` — Google Calendar',
+      '`/notion connect|disconnect|list` — Notion task source',
       '`/help` — this help menu',
     ].join('\n'),
   },
@@ -61,7 +56,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       .setTitle('Pact Commands')
       .setDescription('Habit contracts, focus sessions, accountability, and productivity tools.')
       .addFields(SECTIONS)
-      .setFooter({ text: 'Feature flags and habit tracking are off by default — opt in with /settings flags.' })
+      .setFooter({ text: 'Feature flags and habit tracking are off by default — opt in with /feature-flags.' })
       .setTimestamp();
 
     await interaction.reply({ embeds: [embed], ephemeral: true });

@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 3.6.0
+**Version:** 3.7.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -38,7 +38,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 
 ## Commands
 
-Pact keeps its command surface compact by grouping related actions:
+Pact uses real multipage interfaces where content can be combined, and keeps action commands as top-level one-word commands.
 
 ### Focus Sessions
 
@@ -49,19 +49,23 @@ Pact keeps its command surface compact by grouping related actions:
 
 The old `/session stop`, `/session break`, and `/session modify` subcommands are archived in [`archive/commands/session.ts`](archive/commands/session.ts).
 
-### Status
+### Multipage Overviews
 
-Everything status-related lives under one command:
+- `/status [user]` - Multipage overview with:
+  - Page 1: Today's progress, focus/break time, tasks and missed tasks
+  - Page 2: Accountability partners, pending invites, settings, invite info, and lockdown status
+  - Page 3: Server information and bot permissions
+- `/config [action]` - Admin multipage overview with:
+  - Page 1: General configuration (AI, reminders, session policy, server channels)
+  - Page 2: Google Calendar connections
+  - Page 3: Notion database connections
+  - Optional `action` edits AI, reminder delay, admin user, debug summary, or shutdown
 
-- `/status today [user]` - Today's task progress, completed/unfinished/missed tasks, and late status
-- `/status stats [user] [days]` - Focus statistics, session history, and global daily stats (paginated)
-- `/status partners` - Show accountability partners and pending requests
-- `/status invite user:<@user>` - Invite an accountability partner (via DM)
-- `/status remove user:<@user>` - Remove an accountability partner
-- `/status accountability [options]` - Configure accountability conditions
-- `/status accountability-status` - Show accountability settings, partners, and lockdown state
-- `/status lockdown action:<start|stop|status> [duration]` - Manage emergency lockdown mode
-- `/status server` - Show server information and the bot's permissions
+### Stats, Accountability & Lockdown
+
+- `/stats [user] [days]` - Focus statistics, session history, and global daily stats (paginated)
+- `/accountability invite|partners|remove|config|status` - Manage accountability partners and conditions
+- `/lockdown start|stop|status` - Emergency productivity mode with stricter accountability
 
 ### Habits & Weekly Self-Regulation
 
@@ -71,7 +75,7 @@ Everything status-related lives under one command:
 - `/habits complete [id:<n>] [name:<text>] [proof:<image>]` - Complete a habit today; optional proof can be checked by the decision model
 - `/habits remove [id:<n>] [name:<text>]` - Remove a habit by ID or name
 
-The habit tracker is a per-user feature flag (`habitTrackingEnabled`), disabled by default. Enable it with `/settings flags feature:habitTrackingEnabled enabled:true`.
+The habit tracker is a per-user feature flag (`habitTrackingEnabled`), disabled by default. Enable it with `/feature-flags feature:habitTrackingEnabled enabled:true`.
 
 Weekly productivity reviews include a **Set STOP / START / CONTINUE** button that opens a form. Each section needs at least one element (separate multiple items with commas, semicolons, or newlines); missing plans trigger a next-day ping in the same place as the daily summary. There is no separate `/weekly` command.
 
@@ -89,17 +93,16 @@ Habit ID options support Discord autocomplete search (`#id • name`). Late comp
 ### Personal Settings
 
 - `/settings timezone [timezone:<IANA>] [reset:<true|false>]` - Show or set your timezone (defaults to UTC)
-- `/settings channel [channel:#channel-or-thread]` - Set the text channel **or thread** for personal reminders, summaries, and notifications (leave empty to use the current channel/thread). Session reminders can also be delivered in DMs when summary DMs are enabled.
+- `/settings channel [channel:#channel-or-thread]` - Set the text channel **or thread** for personal reminders, summaries, and notifications
 - `/settings summary [time:<HH:MM>] [timezone:<IANA>] [dm:<true|false>] [channel:#channel-or-thread]` - Show or configure your daily summary time, delivery, and channel/thread
-- `/settings productivity [mode:<percent|stdev>] [percent:<n>] [stdev_multiplier:<n>]` - Configure weekly productivity thresholds (default ±10%)
-- `/settings flags [feature:<name>] [enabled:<true|false>]` - List or toggle your personal features (habit tracker, voice reminder, justifications, weekly productivity review, self-regulation)
-- `/settings notion-connect|notion-disconnect|notion-list` - Connect/list/remove a read-only Notion database as your task source
+- `/settings productivity [mode:<percent|stdev>] [percent:<n>] [stdev_multiplier:<n>]` - Configure weekly productivity thresholds
+- `/feature-flags [feature:<name>] [enabled:<true|false>]` - List or toggle personal features (habit tracker, voice reminder, justifications, weekly productivity review, self-regulation)
 
 ### Setup & Administration (Admin only)
 
-- `/config show|ai|reminder|admin|debug-summary|shutdown` - View/edit bot configuration (session-policy is archived in `archive/commands/config.ts`)
-- `/config setup voice_channel:#voice [log_channel:#channel-or-thread]` - Configure the focus voice channel and session log channel/thread
-- `/config calendar-add|calendar-remove|calendar-list|calendar-auth` - Manage Google Calendar integration
+- `/setup voice_channel:#voice [log_channel:#channel-or-thread]` - Configure focus voice and session log channels
+- `/calendar add|remove|list|auth` - Manage Google Calendar integration
+- `/notion connect|disconnect|list` - Connect a read-only Notion database as a user's task source
 - `/help` - Show a categorized list of commands and features
 
 ## Installation
@@ -339,8 +342,10 @@ Legacy token/gacha/submission tables are no longer created by new installs; exis
 ```text
 src/
 ├── commands/
-│   ├── config.ts, finish.ts, habits.ts, help.ts, justify.ts, link.ts,
-│   ├── notes.ts, settings.ts, status.ts, upload.ts
+│   ├── accountability.ts, calendar.ts, config.ts, feature-flags.ts,
+│   ├── finish.ts, habits.ts, help.ts, justify.ts, link.ts, lockdown.ts,
+│   ├── notes.ts, notion.ts, settings.ts, setup.ts, stats.ts, status.ts,
+│   ├── upload.ts
 ├── events/                # interactionCreate, messageCreate, ready, voiceStateUpdate
 ├── database/              # db.ts, queries.ts, helpers.ts
 ├── services/
