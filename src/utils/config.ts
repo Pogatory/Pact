@@ -10,6 +10,8 @@ export const DEFAULT_REMINDER_DELAY_MINUTES = 3;
 
 export const DEFAULT_AI_MODEL = 'nvidia/nemotron-3.5-super-vl:free';
 export const DEFAULT_AI_DECISION_MODEL = 'perplexity/pplx-decider-v1.3:free';
+export const DEFAULT_AI_FALLBACK_MODEL = 'google/gemma-4-31b-it:free';
+export const DEFAULT_AI_DECISION_FALLBACK_MODEL = 'langchain/raven-1:free';
 export const DEFAULT_AI_HISTORY_LIMIT = 10;
 export const DEFAULT_AI_FOLLOW_UP_MESSAGES = 10;
 export const DEFAULT_AI_REASONING: AiReasoningEffort = 'medium';
@@ -33,6 +35,8 @@ function defaultConfig(): Config {
       enabled: true,
       model: DEFAULT_AI_MODEL,
       decisionModel: DEFAULT_AI_DECISION_MODEL,
+      fallbackModel: DEFAULT_AI_FALLBACK_MODEL,
+      decisionFallbackModel: DEFAULT_AI_DECISION_FALLBACK_MODEL,
       historyLimit: DEFAULT_AI_HISTORY_LIMIT,
       followUpMessages: DEFAULT_AI_FOLLOW_UP_MESSAGES,
       reasoning: DEFAULT_AI_REASONING,
@@ -59,6 +63,14 @@ function normalizeAiConfig(raw: any): ResolvedAiConfig {
       typeof ai.decisionModel === 'string' && ai.decisionModel.trim()
         ? ai.decisionModel.trim()
         : DEFAULT_AI_DECISION_MODEL,
+    fallbackModel:
+      typeof ai.fallbackModel === 'string' && ai.fallbackModel.trim()
+        ? ai.fallbackModel.trim()
+        : DEFAULT_AI_FALLBACK_MODEL,
+    decisionFallbackModel:
+      typeof ai.decisionFallbackModel === 'string' && ai.decisionFallbackModel.trim()
+        ? ai.decisionFallbackModel.trim()
+        : DEFAULT_AI_DECISION_FALLBACK_MODEL,
     historyLimit:
       Number.isFinite(historyRaw) && historyRaw >= 1
         ? Math.min(MAX_AI_HISTORY_LIMIT, Math.floor(historyRaw))

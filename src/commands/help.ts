@@ -1,4 +1,4 @@
-import { ChatInputCommandInteraction, EmbedBuilder, SlashCommandBuilder } from 'discord.js';
+import { ChatInputCommandInteraction, EmbedBuilder, SlashCommandBuilder, MessageFlags } from 'discord.js';
 
 const SECTIONS: Array<{ name: string; value: string }> = [
   {
@@ -44,13 +44,13 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       .setFooter({ text: 'Feature flags and habit tracking are off by default — enable them in /settings.' })
       .setTimestamp();
 
-    await interaction.reply({ embeds: [embed], ephemeral: true });
+    await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
   } catch (error) {
     console.error('Error executing help command:', error);
     if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content: 'An error occurred while showing help.', ephemeral: true }).catch(() => undefined);
+      await interaction.followUp({ content: 'An error occurred while showing help.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: 'An error occurred while showing help.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: 'An error occurred while showing help.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   }
 }

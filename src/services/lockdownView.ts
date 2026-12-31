@@ -1,4 +1,4 @@
-import { ChatInputCommandInteraction, SlashCommandBuilder } from 'discord.js';
+import { ChatInputCommandInteraction, SlashCommandBuilder, MessageFlags } from 'discord.js';
 import { getUserTimeZone } from '../utils/timezone';
 import { formatNoteDateTime, parseDurationMinutes } from '../utils/timeParsing';
 import {
@@ -32,7 +32,7 @@ export const data = new SlashCommandBuilder()
 export async function execute(interaction: ChatInputCommandInteraction, forcedSub?: string): Promise<void> {
   try {
     if (!interaction.guildId) {
-      await interaction.reply({ content: 'This command can only be used in a server.', ephemeral: true });
+      await interaction.reply({ content: 'This command can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -48,12 +48,12 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
       if (!minutes || minutes <= 0) {
         await interaction.reply({
           content: 'Invalid duration. Examples: `30m`, `2h`, `90m`, `1d`.',
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
         });
         return;
       }
       if (minutes > MAX_LOCKDOWN_MINUTES) {
-        await interaction.reply({ content: 'Lockdown duration cannot exceed 30 days.', ephemeral: true });
+        await interaction.reply({ content: 'Lockdown duration cannot exceed 30 days.', flags: MessageFlags.Ephemeral });
         return;
       }
 
@@ -69,7 +69,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
           `Strict conditions: ${LOCKDOWN_COMPLETION_THRESHOLD}% daily completion target and ` +
           `${LOCKDOWN_START_GRACE_MINUTES} minute start grace. ` +
           `Not-started and completion-rate alerts are enforced, and you and your accountability partners will be notified.`,
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -77,20 +77,20 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
     if (sub === 'stop') {
       const settings = await getAccountabilitySettings(userId, guildId);
       if (!settings || (!settings.lockdownUntil && !settings.lockdownStartedAt)) {
-        await interaction.reply({ content: 'Lockdown is already off.', ephemeral: true });
+        await interaction.reply({ content: 'Lockdown is already off.', flags: MessageFlags.Ephemeral });
         return;
       }
       settings.lockdownUntil = null;
       settings.lockdownStartedAt = null;
       await upsertAccountabilitySettings(settings);
-      await interaction.reply({ content: 'Lockdown stopped. Normal accountability settings apply.', ephemeral: true });
+      await interaction.reply({ content: 'Lockdown stopped. Normal accountability settings apply.', flags: MessageFlags.Ephemeral });
       return;
     }
 
     if (sub === 'status') {
       const settings = await getAccountabilitySettings(userId, guildId);
       if (!settings || !isLockdownActive(settings)) {
-        await interaction.reply({ content: 'Lockdown is off.', ephemeral: true });
+        await interaction.reply({ content: 'Lockdown is off.', flags: MessageFlags.Ephemeral });
         return;
       }
       const until = settings.lockdownUntil
@@ -101,18 +101,18 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
           `Lockdown is active until ${until}.\n` +
           `Strict rules: ${LOCKDOWN_COMPLETION_THRESHOLD}% daily completion target, ` +
           `${LOCKDOWN_START_GRACE_MINUTES} minute start grace, and core alerts are forced on.`,
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
 
-    await interaction.reply({ content: 'Unknown subcommand.', ephemeral: true });
+    await interaction.reply({ content: 'Unknown subcommand.', flags: MessageFlags.Ephemeral });
   } catch (error) {
     console.error('Error in /lockdown command:', error);
     if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content: 'An error occurred while handling lockdown.', ephemeral: true }).catch(() => undefined);
+      await interaction.followUp({ content: 'An error occurred while handling lockdown.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: 'An error occurred while handling lockdown.', ephemeral: true });
+      await interaction.reply({ content: 'An error occurred while handling lockdown.', flags: MessageFlags.Ephemeral });
     }
   }
 }

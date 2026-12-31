@@ -8,10 +8,12 @@ import {
   ModalSubmitInteraction,
   TextInputBuilder,
   TextInputStyle,
+  MessageFlags,
 } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
 import { isFeatureEnabled } from '../utils/featureFlags';
+import { buildTextInput } from '../utils/discordComponents';
 import {
   getDateKeyInTimeZone,
   getMinutesOfDayInTimeZone,
@@ -171,14 +173,15 @@ export function buildPlanModal(
     placeholder: string,
     value?: string[]
   ): ActionRowBuilder<TextInputBuilder> => {
-    const input = new TextInputBuilder()
-      .setCustomId(id)
-      .setLabel(label)
-      .setPlaceholder(placeholder)
-      .setStyle(TextInputStyle.Paragraph)
-      .setRequired(true)
-      .setMaxLength(500);
-    if (value && value.length > 0) input.setValue(value.join('; ').slice(0, 500));
+    const input = buildTextInput({
+      id,
+      label,
+      placeholder,
+      style: TextInputStyle.Paragraph,
+      required: true,
+      maxLength: 500,
+      value: value && value.length > 0 ? value.join('; ') : undefined,
+    });
     return new ActionRowBuilder<TextInputBuilder>().addComponents(input);
   };
 
@@ -194,7 +197,7 @@ export async function handleWeeklyPlanButton(interaction: ButtonInteraction): Pr
   try {
     const [, guildId, planDate] = interaction.customId.split(':');
     if (!guildId || !planDate || !/^\d{4}-\d{2}-\d{2}$/.test(planDate)) {
-      await interaction.reply({ content: '❌ Invalid weekly review reference.', ephemeral: true });
+      await interaction.reply({ content: '❌ Invalid weekly review reference.', flags: MessageFlags.Ephemeral });
       return;
     }
     const existing = await getWeeklyPlan(interaction.user.id, guildId, planDate);
@@ -202,7 +205,7 @@ export async function handleWeeklyPlanButton(interaction: ButtonInteraction): Pr
   } catch (error) {
     console.error('Error opening weekly plan modal:', error);
     if (!interaction.replied && !interaction.deferred) {
-      await interaction.reply({ content: '❌ Could not open the STOP / START / CONTINUE form.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: '❌ Could not open the STOP / START / CONTINUE form.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   }
 }
@@ -211,7 +214,7 @@ export async function handleWeeklyPlanModal(interaction: ModalSubmitInteraction)
   try {
     const [, guildId, planDate] = interaction.customId.split(':');
     if (!guildId || !planDate || !/^\d{4}-\d{2}-\d{2}$/.test(planDate)) {
-      await interaction.reply({ content: '❌ Invalid weekly plan submission.', ephemeral: true });
+      await interaction.reply({ content: '❌ Invalid weekly plan submission.', flags: MessageFlags.Ephemeral });
       return;
     }
     const stop = parsePlanItems(interaction.fields.getTextInputValue('stop'));
@@ -225,7 +228,7 @@ export async function handleWeeklyPlanModal(interaction: ModalSubmitInteraction)
     if (missing.length > 0) {
       await interaction.reply({
         content: `❌ Each section needs at least one element. Missing: ${missing.join(', ')}.`,
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -237,12 +240,12 @@ export async function handleWeeklyPlanModal(interaction: ModalSubmitInteraction)
         `🛑 STOP: ${stop.join('; ')}\n` +
         `▶️ START: ${start.join('; ')}\n` +
         `🔁 CONTINUE: ${continueItems.join('; ')}`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   } catch (error) {
     console.error('Error saving weekly plan:', error);
     if (!interaction.replied && !interaction.deferred) {
-      await interaction.reply({ content: '❌ Could not save your STOP / START / CONTINUE plan.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: '❌ Could not save your STOP / START / CONTINUE plan.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   }
 }
@@ -282,8 +285,10 @@ export function startSelfRegulationScheduler(client: Client): void {
       console.error('Error in self-regulation scheduler:', error);
     });
   };
-  setTimeout(runCheck, 10_000);
-  setInterval(runCheck, 60 * 1000);
+  const initial = setTimeout(runCheck, 10_000);
+  if (typeof initial.unref === 'function') initial.unref();
+  const interval = setInterval(runCheck, 60 * 1000);
+  if (typeof interval.unref === 'function') interval.unref();
   console.log('📝 Self-regulation scheduler started');
 }
 

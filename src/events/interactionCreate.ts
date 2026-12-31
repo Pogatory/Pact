@@ -1,10 +1,12 @@
 import {
   Events,
+  InteractionReplyOptions,
   Interaction,
   ActionRowBuilder,
   StringSelectMenuBuilder,
   ButtonInteraction,
   EmbedBuilder,
+  MessageFlags,
 } from 'discord.js';
 import { handleBreakSelection, startBreak } from '../services/breakService';
 import { completeSession, cancelSessionTimeout } from '../services/sessionService';
@@ -37,9 +39,9 @@ export async function execute(interaction: Interaction): Promise<void> {
       await command.execute(interaction);
     } catch (error) {
       console.error(`Error executing ${interaction.commandName}:`, error);
-      const errorMessage = {
+      const errorMessage: InteractionReplyOptions = {
         content: 'There was an error while executing this command!',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       };
 
       if (interaction.replied || interaction.deferred) {
@@ -109,7 +111,7 @@ async function handleSessionButton(interaction: ButtonInteraction): Promise<void
     if (!interaction.guildId) return;
 
     // Defer reply immediately to prevent timeout (Discord requires response within 3 seconds)
-    await interaction.deferReply({ ephemeral: false });
+    await interaction.deferReply();
 
     const [, action, sessionIdStr] = interaction.customId.split('_');
     const sessionId = parseInt(sessionIdStr, 10);
@@ -203,7 +205,7 @@ async function handleSessionButton(interaction: ButtonInteraction): Promise<void
       if (interaction.deferred || interaction.replied) {
         await interaction.editReply({ content: '❌ An error occurred.' });
       } else {
-        await interaction.reply({ content: '❌ An error occurred.', ephemeral: true });
+        await interaction.reply({ content: '❌ An error occurred.', flags: MessageFlags.Ephemeral });
       }
     } catch (replyError) {
       console.error('Failed to send error message:', replyError);
@@ -218,13 +220,13 @@ async function handleCustomBreakModal(interaction: any): Promise<void> {
     if (isNaN(breakMinutes) || breakMinutes <= 0 || breakMinutes > 999) {
       await interaction.reply({
         content: '❌ Please enter a valid number between 1 and 999 minutes.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
 
     if (!interaction.guildId) {
-      await interaction.reply({ content: '❌ This can only be used in a server.', ephemeral: true });
+      await interaction.reply({ content: '❌ This can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -239,7 +241,7 @@ async function handleCustomBreakModal(interaction: any): Promise<void> {
     );
 
     if (!session) {
-      await interaction.reply({ content: '❌ No active session found!', ephemeral: true });
+      await interaction.reply({ content: '❌ No active session found!', flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -274,13 +276,13 @@ async function handleCustomBreakModal(interaction: any): Promise<void> {
       .setFooter({ text: 'Return to the voice channel before time runs out!' })
       .setTimestamp();
 
-    await interaction.reply({ embeds: [embed], ephemeral: false });
+    await interaction.reply({ embeds: [embed] });
   } catch (error) {
     console.error('Error handling custom break modal:', error);
     if (!interaction.replied && !interaction.deferred) {
       await interaction.reply({
         content: '❌ An error occurred while starting your break.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       }).catch(() => undefined);
     }
   }
@@ -398,7 +400,7 @@ async function handleTaskSelection(interaction: any): Promise<void> {
     if (!interaction.replied && !interaction.deferred) {
       await interaction.reply({
         content: '❌ An error occurred while linking the task.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
     }
   }

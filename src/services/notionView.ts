@@ -2,6 +2,7 @@ import {
   ChatInputCommandInteraction,
   EmbedBuilder,
   SlashCommandBuilder,
+  MessageFlags,
 } from 'discord.js';
 import { loadConfig, saveConfig } from '../utils/config';
 import {
@@ -48,7 +49,7 @@ export const data = new SlashCommandBuilder()
 export async function execute(interaction: ChatInputCommandInteraction, forcedSub?: string): Promise<void> {
   try {
     if (!interaction.guildId) {
-      await interaction.reply({ content: 'This command can only be used in a server.', ephemeral: true });
+      await interaction.reply({ content: 'This command can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -60,7 +61,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
       if (!getNotionToken()) {
         await interaction.reply({
           content: '❌ `NOTION_API_TOKEN` is not set in .env. Ask an admin to configure the Notion integration first.',
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
         });
         return;
       }
@@ -70,7 +71,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
       if (!databaseId) {
         await interaction.reply({
           content: '❌ Invalid Notion database ID or URL.',
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
         });
         return;
       }
@@ -79,7 +80,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
       const dateProperty = interaction.options.getString('date_property')?.trim() || undefined;
       const titleProperty = interaction.options.getString('title_property')?.trim() || undefined;
 
-      await interaction.deferReply({ ephemeral: true });
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       try {
         const schema = await getNotionDatabaseSchema(databaseId, { dateProperty, titleProperty });
         const config = loadConfig();
@@ -120,7 +121,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
       if (!connection || connection.userId !== userId) {
         await interaction.reply({
           content: `❌ No Notion database "${label}" found for you in this server.`,
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
         });
         return;
       }
@@ -131,7 +132,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
       saveConfig(config);
       await interaction.reply({
         content: `✅ Disconnected Notion database "${label}". Your tasks will fall back to Google Calendar.`,
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -142,7 +143,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
       if (entries.length === 0) {
         await interaction.reply({
           content: 'No Notion databases connected yet. Use `/notion connect`.',
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
         });
         return;
       }
@@ -157,17 +158,17 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
             )
             .join('\n\n')
         );
-      await interaction.reply({ embeds: [embed], ephemeral: true });
+      await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
       return;
     }
 
-    await interaction.reply({ content: 'Unknown subcommand.', ephemeral: true });
+    await interaction.reply({ content: 'Unknown subcommand.', flags: MessageFlags.Ephemeral });
   } catch (error) {
     console.error('Error in /notion command:', error);
     if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content: 'An error occurred while handling Notion.', ephemeral: true }).catch(() => undefined);
+      await interaction.followUp({ content: 'An error occurred while handling Notion.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: 'An error occurred while handling Notion.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: 'An error occurred while handling Notion.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   }
 }

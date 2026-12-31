@@ -356,8 +356,10 @@ export function startHabitScheduler(client: Client): void {
       console.error('Error in custom habit scheduler:', error);
     });
   };
-  setTimeout(runCheck, 5_000);
-  setInterval(runCheck, 60 * 1000);
+  const initial = setTimeout(runCheck, 5_000);
+  if (typeof initial.unref === 'function') initial.unref();
+  const interval = setInterval(runCheck, 60 * 1000);
+  if (typeof interval.unref === 'function') interval.unref();
   console.log('✅ Custom habit scheduler started');
 }
 

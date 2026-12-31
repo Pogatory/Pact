@@ -2,6 +2,7 @@ import {
   ChatInputCommandInteraction,
   EmbedBuilder,
   SlashCommandBuilder,
+  MessageFlags,
 } from 'discord.js';
 import {
   FEATURE_FLAGS,
@@ -35,7 +36,7 @@ function statusLines(flags: Awaited<ReturnType<typeof getUserFeatureFlags>>): st
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     const userId = interaction.user.id;
     const feature = interaction.options.getString('feature') as FeatureFlagName | null;
@@ -79,7 +80,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: '❌ Failed to update the feature flag.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: '❌ Failed to update the feature flag.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: '❌ Failed to update the feature flag.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   }
 }

@@ -2,6 +2,7 @@ import {
   ChannelType,
   ChatInputCommandInteraction,
   SlashCommandBuilder,
+  MessageFlags,
 } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
@@ -128,11 +129,11 @@ export const data = new SlashCommandBuilder()
 export async function execute(interaction: ChatInputCommandInteraction, forcedSub?: string): Promise<void> {
   try {
     if (!interaction.guildId) {
-      await interaction.reply({ content: '❌ This command can only be used in a server.', ephemeral: true });
+      await interaction.reply({ content: '❌ This command can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
 
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const sub = forcedSub ?? interaction.options.getSubcommand();
     const db = getDb();
     const userId = interaction.user.id;
@@ -392,7 +393,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: '❌ An error occurred while updating your settings.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: '❌ An error occurred while updating your settings.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: '❌ An error occurred while updating your settings.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   }
 }

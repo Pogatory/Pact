@@ -1,4 +1,4 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } from 'discord.js';
 import { getDb } from '../database/db';
 import { isLateForTaskGroup } from '../utils/lateDetection';
 import { getUserTasks } from '../services/taskService';
@@ -21,7 +21,7 @@ export const data = new SlashCommandBuilder()
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
     if (!interaction.guildId) {
-      await interaction.reply({ content: '❌ This command can only be used in a server.', ephemeral: true });
+      await interaction.reply({ content: '❌ This command can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -268,7 +268,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     } else {
       await interaction.reply({
         content: '❌ An error occurred while fetching your progress.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
     }
   }

@@ -1,4 +1,4 @@
-import { ButtonInteraction, Client, EmbedBuilder } from 'discord.js';
+import { ButtonInteraction, Client, EmbedBuilder, MessageFlags } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
 import { getUserTasks } from './taskService';
@@ -229,8 +229,10 @@ export function startAccountabilityScheduler(client: Client): void {
       console.error('Error in accountability scheduler:', error);
     });
   };
-  setTimeout(runCheck, 5_000);
-  setInterval(runCheck, 60 * 1000);
+  const initial = setTimeout(runCheck, 5_000);
+  if (typeof initial.unref === 'function') initial.unref();
+  const interval = setInterval(runCheck, 60 * 1000);
+  if (typeof interval.unref === 'function') interval.unref();
   console.log('🛡️ Accountability scheduler started');
 }
 
@@ -400,7 +402,10 @@ export async function handleAccountabilityButton(interaction: ButtonInteraction)
       return;
     }
     if (interaction.user.id !== link.partner_user_id) {
-      await interaction.reply({ content: 'This request is not for you.', ephemeral: !interaction.inGuild() ? false : true }).catch(() => undefined);
+      await interaction.reply({
+        content: 'This request is not for you.',
+        ...(interaction.inGuild() ? { flags: MessageFlags.Ephemeral } : {}),
+      }).catch(() => undefined);
       return;
     }
     if (link.status !== 'pending') {

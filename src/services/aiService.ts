@@ -315,7 +315,7 @@ export function messagesContainImages(messages: OpenRouterMessage[]): boolean {
   );
 }
 
-function buildDecisionState(trigger: Message, history: Message[]): string {
+function buildDecisionState(trigger: Message, history: Message[]): { messages: { role: 'user'; content: string }[] } {
   const botId = trigger.client.user?.id;
   const lines: string[] = [];
 
@@ -340,13 +340,14 @@ function buildDecisionState(trigger: Message, history: Message[]): string {
   const triggerAuthor = getAuthorName(trigger);
   lines.push(`${triggerAuthor}: ${triggerText}`);
 
-  return (
+  const content =
     "Pact is a Discord bot that was recently pinged and is in a follow-up conversation in this channel or thread. " +
     "Decide whether Pact should reply to the latest message.\n\n" +
     "Conversation (oldest to newest):\n" +
     lines.join('\n') +
-    `\n\nLatest message from ${triggerAuthor}: ${triggerText}`
-  );
+    `\n\nLatest message from ${triggerAuthor}: ${triggerText}`;
+
+  return { messages: [{ role: 'user', content }] };
 }
 
 export interface DecideShouldReplyParams {
@@ -367,6 +368,20 @@ export async function decideShouldReply({
   history,
 }: DecideShouldReplyParams): Promise<boolean> {
   const state = buildDecisionState(trigger, history);
+  const models = [...new Set([config.decisionModel, config.decisionFallbackModel].filter(Boolean))];
+
+  for (const model of models) {
+    const probability = await requestDecisionProbability(apiKey, model, state);
+    if (probability !== null) return probability >= DECISION_THRESHOLD;
+  }
+  return false;
+}
+
+async function requestDecisionProbability(
+  apiKey: string,
+  model: string,
+  state: unknown
+): Promise<number | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), DECISION_TIMEOUT_MS);
 
@@ -379,7 +394,7 @@ export async function decideShouldReply({
         'X-Title': 'Pact Discord Bot',
       },
       body: JSON.stringify({
-        model: config.decisionModel,
+        model,
         state,
         questions: {
           should_reply: {
@@ -412,24 +427,24 @@ export async function decideShouldReply({
         typeof parsed?.error?.message === 'string'
           ? parsed.error.message
           : rawBody.slice(0, 300) || `HTTP ${response.status}`;
-      console.warn(`AI decision request failed (HTTP ${response.status}): ${errorMessage}`);
-      return false;
+      console.warn(`AI decision request failed for ${model} (HTTP ${response.status}): ${errorMessage}`);
+      return null;
     }
 
     const probability = parsed?.answers?.should_reply?.noul;
     if (typeof probability !== 'number' || !Number.isFinite(probability)) {
-      console.warn('AI decision model returned no valid should_reply answer');
-      return false;
+      console.warn(`AI decision model ${model} returned no valid should_reply answer`);
+      return null;
     }
 
-    return probability >= DECISION_THRESHOLD;
+    return probability;
   } catch (error: any) {
     if (error?.name === 'AbortError') {
-      console.warn('AI decision request timed out');
+      console.warn(`AI decision request timed out for ${model}`);
     } else {
-      console.warn('AI decision request failed:', error?.message || error);
+      console.warn(`AI decision request failed for ${model}:`, error?.message || error);
     }
-    return false;
+    return null;
   } finally {
     clearTimeout(timeout);
   }
@@ -473,51 +488,70 @@ export async function generateAiReply({
     content: message.content,
   }));
   const useTools = Boolean(toolContext);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const models = [...new Set([config.model, config.fallbackModel].filter(Boolean))];
 
   try {
     for (let round = 0; round < 3; round++) {
-      const body: Record<string, unknown> = {
-        model: config.model,
-        messages: apiMessages,
-        max_tokens: config.maxTokens,
-      };
-      if (config.reasoning === 'off') {
-        body.reasoning = { enabled: false };
-      } else {
-        body.reasoning = { effort: config.reasoning };
-      }
-      if (useTools) {
-        body.tools = getAiToolDefinitions();
-        body.tool_choice = 'auto';
-      }
-
-      const response = await fetch(OPENROUTER_URL, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          'X-Title': 'Pact Discord Bot',
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-
-      const rawBody = await response.text();
+      let response: Response | null = null;
       let parsed: any = null;
-      try {
-        parsed = rawBody ? JSON.parse(rawBody) : null;
-      } catch {
-        parsed = null;
-      }
 
-      if (!response.ok) {
-        const errorMessage =
-          typeof parsed?.error?.message === 'string'
-            ? parsed.error.message
-            : rawBody.slice(0, 500) || `HTTP ${response.status}`;
-        throw new OpenRouterError(response.status, errorMessage);
+      for (let i = 0; i < models.length; i++) {
+        const model = models[i];
+        const body: Record<string, unknown> = {
+          model,
+          messages: apiMessages,
+          max_tokens: config.maxTokens,
+        };
+        if (config.reasoning === 'off') {
+          body.reasoning = { enabled: false };
+        } else {
+          body.reasoning = { effort: config.reasoning };
+        }
+        if (useTools) {
+          body.tools = getAiToolDefinitions();
+          body.tool_choice = 'auto';
+        }
+
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+        let rawBody = '';
+        try {
+          response = await fetch(OPENROUTER_URL, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+              'X-Title': 'Pact Discord Bot',
+            },
+            body: JSON.stringify(body),
+            signal: controller.signal,
+          });
+          rawBody = await response.text();
+        } catch (error: any) {
+          const reason = error?.name === 'AbortError' ? 'timed out' : error?.message || error;
+          console.warn(`AI model ${model} request failed:`, reason);
+          response = null;
+        } finally {
+          clearTimeout(timeout);
+        }
+
+        parsed = null;
+        try {
+          parsed = rawBody ? JSON.parse(rawBody) : null;
+        } catch {
+          parsed = null;
+        }
+
+        if (!response || !response.ok) {
+          const errorMessage =
+            typeof parsed?.error?.message === 'string'
+              ? parsed.error.message
+              : rawBody.slice(0, 500) || (response ? `HTTP ${response.status}` : 'network error');
+          console.warn(`AI model ${model} failed: ${errorMessage}`);
+          if (i < models.length - 1) continue;
+          throw new OpenRouterError(response?.status ?? 0, errorMessage);
+        }
+        break;
       }
 
       const assistantMessage = parsed?.choices?.[0]?.message;
@@ -554,7 +588,7 @@ export async function generateAiReply({
 
       const content = removeExclamationPoints(extractText(assistantMessage?.content)).trim();
       if (!content) {
-        throw new OpenRouterError(response.status, 'Model returned an empty response');
+        throw new OpenRouterError(response?.status ?? 0, 'Model returned an empty response');
       }
       return content;
     }
@@ -564,7 +598,5 @@ export async function generateAiReply({
     if (error instanceof OpenRouterError) throw error;
     if (error?.name === 'AbortError') throw new AiTimeoutError();
     throw error;
-  } finally {
-    clearTimeout(timeout);
   }
 }

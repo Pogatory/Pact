@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 3.8.1
+**Version:** 3.9.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -19,22 +19,35 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 📊 **Daily Focus Summaries**: Per-user daily summary in a personal channel or private DMs with completed, unfinished, and missed tasks plus calendar changes
 - 🗒️ **Fleeting Notes**: Personal notes with optional reminder dates; reminders are sent in DMs with clear/delay buttons
 - 🧑‍🤝‍🧑 **Server Names & Threads**: Uses server display names/nicknames with REST fallback, supports AI member lookup, and supports threads for summaries, notifications, AI chat, and session log channels
-- 🎯 **Custom Habit Tracker**: Per-user feature flag (`habitTrackingEnabled`) habit list with deadlines, streaks, optional proof-image verification, deterministic 5-minute grace, editing, and completion/removal by ID or name
+- 🎯 **Custom Habit Tracker**: Per-user feature flag (`habitTrackingEnabled`) habit list with deadlines, streaks, optional proof-image verification, deterministic 5-minute grace, editing, and completion/removal by ID or name (with `/habits complete` autocomplete)
 - 📈 **Weekly Productivity Reviews**: Once per week (not daily), delivered in the same place as the daily summary, classifies productivity as improved / relatively unchanged / declined using configurable percentage or standard-deviation thresholds, with a graph for improvements
 - 📝 **Weekly STOP / START / CONTINUE**: Included directly in the weekly productivity review with a button + form; requires at least one item per section, pings the next day if missing, and feeds back into the next review
 - ⚙️ **Config Command**: `/config` combines bot configuration, server setup, and Google Calendar management for admins
-- 🚩 **Feature Flags**: `/settings flags` lists and toggles **personal** features (habit tracker, voice reminders, justifications, weekly productivity reviews, self-regulation). Everything is **disabled by default**; each user opts in.
-- 🤝 **Accountability Partners**: Managed from `/status` with mutual partner links approved in DMs, configurable completion-rate, not-started, and habit-missed alerts
+- 🚩 **Feature Flags**: `/settings` page 2 lists and toggles **personal** features (habit tracker, voice reminders, justifications, weekly productivity reviews, self-regulation). Everything is **disabled by default**; each user opts in.
+- 🤝 **Accountability Partners**: Managed from `/status` with mutual partner links approved in DMs; invite/remove accepts Discord usernames, display names, mentions, or IDs with ambiguity feedback, plus configurable completion-rate, not-started, and habit-missed alerts
 - 🔒 **Lockdown Mode**: Emergency productivity mode with stricter accountability thresholds for a set duration
-- 🧑‍💼 **Server Info**: `/server-info` reports server details and the bot's permissions
+- 🧑‍💼 **Server Info**: `/status` page 3 reports server details and the bot's permissions
 - ☕ **Flowmodoro Break System**: Short (20%) or long (60%) breaks based on focus time, plus custom durations and break-end pings
 - 📈 **Progress & Statistics**: Today's task progress, paginated personal stats (streaks, averages, records, activity) and global daily stats
 - 🌐 **Per-User Timezones**: IANA timezone support for summaries, daily stats, habit cutoffs, calendar days, and `/session modify`
 - 🗄️ **Database Logging**: SQLite database for sessions, breaks, reminders, calendar changes, habits, and settings
 - 🤖 **AI Chatbot**: Ping the bot in any channel or thread and it replies using recent chat context and image attachments via OpenRouter; tools cover notes, productivity insights, daily summaries, progress, habits, accountability status, calendar tasks, and clearing focus session data
 - 🔐 **Admin Tools**: Server setup, calendar/Notion management, graceful shutdown, and centralized error logging
+- 🧱 **Reliability**: WAL-mode SQLite with extra indexes and clean shutdown checkpoints, scheduler overlap guards, timer restoration for open sessions/breaks after restarts, and component-limit validation for Discord modals
 
 > **Removed features:** The token/gacha system and daily `/habits submit` tracker were removed; the custom habit tracker is the active habit system. Their code is preserved in [`archive/`](archive/README.md) for future reuse.
+
+## What's New in 3.9.0
+
+- Accountability partner invite/remove accepts Discord names as well as IDs and explains ambiguous matches instead of picking arbitrarily.
+- `/habits complete` now offers autocomplete for active habits.
+- Modal inputs are length-safe (45-char labels, 4000-char values) and settings/config/status forms validate values with clear errors.
+- All interaction replies use `MessageFlags.Ephemeral` instead of the deprecated `ephemeral` option.
+- AI replies support configured fallback models if the primary model fails.
+- Schedulers guard against overlapping runs and no longer keep the process alive on their own.
+- Graceful shutdown handles `/shutdown`, `/config shutdown`, `SIGINT`, and `SIGTERM`, destroying the Discord client and checkpointing/closing SQLite cleanly.
+- On startup, Pact restores break timers and session reminders/timeouts for sessions that were open when the bot stopped.
+- SQLite enables foreign keys and adds indexes for habit completions, open breaks, accountability link status, and guild settings.
 
 ## Commands
 
@@ -279,6 +292,8 @@ Disable any feature with `enabled:false`. The flags are stored per Discord user 
     "enabled": true,
     "model": "nvidia/nemotron-3.5-super-vl:free",
     "decisionModel": "perplexity/pplx-decider-v1.3:free",
+    "fallbackModel": "google/gemma-4-31b-it:free",
+    "decisionFallbackModel": "langchain/raven-1:free",
     "historyLimit": 10,
     "followUpMessages": 10,
     "reasoning": "medium"
@@ -323,9 +338,9 @@ src/
 │   ├── selfRegulationService.ts, sessionService.ts, statsService.ts,
 │   ├── summaryService.ts, taskService.ts
 ├── types/                 # index.ts, calendar.ts
-├── utils/                 # config, errorLogger, featureFlags, lateDetection,
-│                          # setupCalendar, taskUtils, timeParsing, timeUtils,
-│                          # timezone, userNames
+├── utils/                 # config, discordComponents, errorLogger, featureFlags,
+│                          # lateDetection, lifecycle, setupCalendar, taskUtils,
+│                          # timeParsing, timeUtils, timezone, userNames
 ├── deploy-commands.ts
 └── index.ts
 archive/                   # Preserved legacy commands (session stop/break/modify, session-policy, etc.)

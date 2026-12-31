@@ -3,6 +3,7 @@ import {
   ChatInputCommandInteraction,
   PermissionFlagsBits,
   ChannelType,
+  MessageFlags,
 } from 'discord.js';
 import { loadConfig, saveConfig } from '../utils/config';
 
@@ -36,7 +37,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     if (!interaction.guildId) {
       await interaction.reply({
         content: '❌ This command can only be used in a server!',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -46,7 +47,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     if (!logChannel || !('id' in logChannel)) {
       await interaction.reply({
         content: '❌ Could not determine a log channel. Provide one or run `/setup` in a channel/thread.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -64,13 +65,12 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
 
     await interaction.reply({
       content: `✅ Successfully configured!\n\n🎤 **Focus Channel:** ${voiceChannel}\n📋 **Log Channel:** ${logChannel}\n\nI'll now monitor the voice channel and log all focus sessions!`,
-      ephemeral: false,
     });
   } catch (error) {
     console.error('Error executing setup command:', error);
     await interaction.reply({
       content: '❌ An error occurred while configuring the bot.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 }

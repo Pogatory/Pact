@@ -1,4 +1,5 @@
-import { ChatInputCommandInteraction, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import { ChatInputCommandInteraction, PermissionFlagsBits, SlashCommandBuilder, MessageFlags } from 'discord.js';
+import { shutdownGracefully } from '../utils/lifecycle';
 
 export const data = new SlashCommandBuilder()
   .setName('shutdown')
@@ -6,7 +7,7 @@ export const data = new SlashCommandBuilder()
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  await interaction.reply({ content: '🛑 Shutting down bot... Goodbye! 👋', ephemeral: true });
+  await interaction.reply({ content: '🛑 Shutting down bot... Goodbye! 👋', flags: MessageFlags.Ephemeral });
   console.log(`🛑 Shutdown command issued by ${interaction.user.tag}`);
-  setTimeout(() => process.exit(0), 1000);
+  setTimeout(() => void shutdownGracefully('shutdown command'), 1000);
 }

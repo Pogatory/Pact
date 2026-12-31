@@ -13,6 +13,7 @@ export function initDatabase(): void {
       db.configure('busyTimeout', 5000);
       db.run('PRAGMA journal_mode = WAL');
       db.run('PRAGMA synchronous = NORMAL');
+      db.run('PRAGMA foreign_keys = ON');
       createTables();
     }
   });
@@ -281,6 +282,10 @@ function createTables(): void {
     db.run('CREATE INDEX IF NOT EXISTS idx_accountability_links_partner ON accountability_links(partner_user_id, status)');
     db.run('CREATE INDEX IF NOT EXISTS idx_habit_definitions_user ON habit_definitions(user_id, guild_id, active)');
     db.run('CREATE INDEX IF NOT EXISTS idx_habit_completions_user_date ON habit_completions(user_id, guild_id, date_key)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_habit_completions_habit_date ON habit_completions(habit_id, date_key)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_breaks_open ON breaks(user_id, end_time)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_accountability_links_status ON accountability_links(status)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_user_settings_guild ON user_settings(guild_id)');
 
     // Migrate existing tables - add new columns if they don't exist
     db.all("PRAGMA table_info(user_settings)", [], (err, columns: any[]) => {
@@ -372,4 +377,16 @@ function createTables(): void {
 
 export function getDb(): sqlite3.Database {
   return db;
+}
+
+export async function closeDatabase(): Promise<void> {
+  if (!db) return;
+  await new Promise<void>(resolve => {
+    db.run('PRAGMA wal_checkpoint(TRUNCATE)', () => {
+      db.close(err => {
+        if (err) console.error('Error closing SQLite database:', err);
+        resolve();
+      });
+    });
+  });
 }

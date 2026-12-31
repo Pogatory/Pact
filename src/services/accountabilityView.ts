@@ -5,6 +5,7 @@ import {
   ChatInputCommandInteraction,
   EmbedBuilder,
   SlashCommandBuilder,
+  MessageFlags,
 } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
@@ -74,7 +75,7 @@ export const data = new SlashCommandBuilder()
 export async function execute(interaction: ChatInputCommandInteraction, forcedSub?: string): Promise<void> {
   try {
     if (!interaction.guildId) {
-      await interaction.reply({ content: 'This command can only be used in a server.', ephemeral: true });
+      await interaction.reply({ content: 'This command can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -84,7 +85,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
     const guildId = interaction.guildId;
 
     if (sub === 'invite') {
-      await interaction.deferReply({ ephemeral: true });
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const target = interaction.options.getUser('user', true);
       if (target.bot) {
         await interaction.editReply({ content: 'You cannot invite a bot.' });
@@ -191,7 +192,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
         `Incoming requests: ${incoming.length > 0 ? incoming.map(id => `<@${id}>`).join(', ') : 'none'}`,
         `Outgoing requests: ${outgoing.length > 0 ? outgoing.map(id => `<@${id}>`).join(', ') : 'none'}`,
       ];
-      await interaction.reply({ content: lines.join('\n'), ephemeral: true });
+      await interaction.reply({ content: lines.join('\n'), flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -209,7 +210,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
           result.changes > 0
             ? `Removed accountability link with <@${target.id}>.`
             : `No accountability link with <@${target.id}> was found.`,
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -227,7 +228,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
       if (dailyCheckRaw !== null) {
         const normalized = normalizeHHMM(dailyCheckRaw);
         if (!normalized) {
-          await interaction.reply({ content: 'Invalid daily check time. Use HH:MM (e.g. 20:00).', ephemeral: true });
+          await interaction.reply({ content: 'Invalid daily check time. Use HH:MM (e.g. 20:00).', flags: MessageFlags.Ephemeral });
           return;
         }
         settings.dailyCheckTime = normalized;
@@ -250,7 +251,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
           `Not-started alerts: ${boolLabel(settings.notStartedEnabled)}\n` +
           `Completion-rate alerts: ${boolLabel(settings.completionRateEnabled)}\n` +
           `Habit-missed alerts: ${boolLabel(settings.habitMissedEnabled)}`,
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -260,7 +261,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
       if (!settings) {
         await interaction.reply({
           content: 'Accountability is not configured yet. Use `/accountability config` or invite a partner with `/accountability invite`.',
-          ephemeral: true,
+          flags: MessageFlags.Ephemeral,
         });
         return;
       }
@@ -286,17 +287,17 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
             : 'off'
         }`,
       ];
-      await interaction.reply({ content: lines.join('\n'), ephemeral: true });
+      await interaction.reply({ content: lines.join('\n'), flags: MessageFlags.Ephemeral });
       return;
     }
 
-    await interaction.reply({ content: 'Unknown subcommand.', ephemeral: true });
+    await interaction.reply({ content: 'Unknown subcommand.', flags: MessageFlags.Ephemeral });
   } catch (error) {
     console.error('Error in /accountability command:', error);
     if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content: 'An error occurred while handling accountability.', ephemeral: true }).catch(() => undefined);
+      await interaction.followUp({ content: 'An error occurred while handling accountability.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: 'An error occurred while handling accountability.', ephemeral: true });
+      await interaction.reply({ content: 'An error occurred while handling accountability.', flags: MessageFlags.Ephemeral });
     }
   }
 }

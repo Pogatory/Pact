@@ -7,6 +7,7 @@ import {
   ButtonStyle,
   ButtonInteraction,
   AttachmentBuilder,
+  MessageFlags,
 } from 'discord.js';
 import {
   getCompletionHeatmap,
@@ -411,7 +412,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     } else {
       await interaction.reply({
         content: '❌ An error occurred while fetching statistics.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
     }
   }
@@ -428,7 +429,7 @@ export async function handleStatsPageButton(interaction: ButtonInteraction): Pro
     if (interaction.user.id !== invokerId && interaction.user.id !== targetId) {
       await interaction.reply({
         content: '❌ Only the user who opened this statistics page can navigate it.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -462,7 +463,7 @@ export async function handleStatsPageButton(interaction: ButtonInteraction): Pro
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: '❌ Failed to load statistics page.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: '❌ Failed to load statistics page.', ephemeral: true });
+      await interaction.reply({ content: '❌ Failed to load statistics page.', flags: MessageFlags.Ephemeral });
     }
   }
 }

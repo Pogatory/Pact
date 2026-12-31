@@ -3,6 +3,7 @@ import {
   ChatInputCommandInteraction,
   PermissionFlagsBits,
   EmbedBuilder,
+  MessageFlags,
 } from 'discord.js';
 import { loadConfig, saveConfig } from '../utils/config';
 import { getAuthUrl } from '../services/googleAuth';
@@ -93,7 +94,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
     console.error('Error executing calendar command:', error);
     await interaction.reply({
       content: '❌ An error occurred while processing the calendar command.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 }
@@ -120,11 +121,11 @@ async function handleAuth(interaction: ChatInputCommandInteraction): Promise<voi
       })
       .setFooter({ text: 'This only needs to be done once' });
 
-    await interaction.reply({ embeds: [embed], ephemeral: true });
+    await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
   } catch (error: any) {
     await interaction.reply({
       content: `❌ Error generating auth URL: ${error.message}\n\nMake sure \`credentials.json\` exists in the project root.`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 }
@@ -133,7 +134,7 @@ async function handleAdd(interaction: ChatInputCommandInteraction): Promise<void
   if (!interaction.guildId) {
     await interaction.reply({
       content: '❌ This command can only be used in a server!',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -145,7 +146,7 @@ async function handleAdd(interaction: ChatInputCommandInteraction): Promise<void
   if (isPlaceholderCalendarId(calendarId)) {
     await interaction.reply({
       content: '❌ Please provide a real Google Calendar ID (for example, an email address like name@group.calendar.google.com).',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -185,7 +186,7 @@ async function handleRemove(interaction: ChatInputCommandInteraction): Promise<v
   if (!interaction.guildId) {
     await interaction.reply({
       content: '❌ This command can only be used in a server!',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -201,7 +202,7 @@ async function handleRemove(interaction: ChatInputCommandInteraction): Promise<v
     const displayName = await resolveDisplayName(interaction.client, interaction.guildId, user.id);
     await interaction.reply({
       content: `❌ No calendar found with label "${label}" for ${displayName}.`,
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -225,7 +226,7 @@ async function handleList(interaction: ChatInputCommandInteraction): Promise<voi
   if (!interaction.guildId) {
     await interaction.reply({
       content: '❌ This command can only be used in a server!',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -235,7 +236,7 @@ async function handleList(interaction: ChatInputCommandInteraction): Promise<voi
   if (!guildConfig?.googleCalendar || Object.keys(guildConfig.googleCalendar).length === 0) {
     await interaction.reply({
       content: '📅 No calendars configured for this server yet.\n\nUse `/calendar add` to link a calendar.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }

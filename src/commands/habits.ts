@@ -4,12 +4,14 @@ import {
   ButtonStyle,
   ButtonInteraction,
   ChatInputCommandInteraction,
+  AutocompleteInteraction,
   EmbedBuilder,
   ModalBuilder,
   ModalSubmitInteraction,
   SlashCommandBuilder,
   TextInputBuilder,
   TextInputStyle,
+  MessageFlags,
 } from 'discord.js';
 import {
   addHabit,
@@ -24,17 +26,18 @@ import {
   updateHabit,
 } from '../services/customHabitService';
 import { getDateKeyInTimeZone, getUserTimeZone } from '../utils/timezone';
+import { buildTextInput } from '../utils/discordComponents';
 import { Attachment } from 'discord.js';
 
 export const data = new SlashCommandBuilder()
   .setName('habits')
   .setDescription('Custom habit tracker interface: view, add, edit, complete, or remove habits')
-  .addStringOption(opt => opt.setName('complete').setDescription('Optional: complete a habit by ID or name').setRequired(false))
+  .addStringOption(opt => opt.setName('complete').setDescription('Optional: complete a habit by ID or name').setRequired(false).setAutocomplete(true))
   .addAttachmentOption(opt => opt.setName('proof').setDescription('Optional proof image when using complete').setRequired(false));
 
 const textField = (id: string, label: string, required = false) =>
   new ActionRowBuilder<TextInputBuilder>().addComponents(
-    new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(TextInputStyle.Short).setRequired(required)
+    buildTextInput({ id, label, required, style: TextInputStyle.Short })
   );
 
 export async function buildHabitsPanel(userId: string, guildId: string): Promise<{ embeds: EmbedBuilder[]; components: Array<ActionRowBuilder<ButtonBuilder>> }> {
@@ -111,7 +114,7 @@ export async function handleHabitsButton(interaction: ButtonInteraction): Promis
     modal.setCustomId('habits_remove_modal').setTitle('Remove Habit');
     modal.addComponents(textField('target', 'Habit ID or name', true));
   } else {
-    await interaction.reply({ content: 'Unknown habits action.', ephemeral: true });
+    await interaction.reply({ content: 'Unknown habits action.', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.showModal(modal);
@@ -125,7 +128,7 @@ export async function handleHabitsModal(interaction: ModalSubmitInteraction): Pr
   if (!(await isHabitSystemEnabled(userId, guildId))) {
     await interaction.reply({
       content: 'Custom habit tracker is disabled. Enable it with `/feature-flags feature:habitTrackingEnabled enabled:true`.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -133,17 +136,17 @@ export async function handleHabitsModal(interaction: ModalSubmitInteraction): Pr
   if (interaction.customId === 'habits_add_modal') {
     const name = field('name');
     if (!name) {
-      await interaction.reply({ content: 'Habit name is required.', ephemeral: true });
+      await interaction.reply({ content: 'Habit name is required.', flags: MessageFlags.Ephemeral });
       return;
     }
     if (await findActiveHabit(userId, guildId, { name })) {
-      await interaction.reply({ content: `You already have a habit named "${name}".`, ephemeral: true });
+      await interaction.reply({ content: `You already have a habit named "${name}".`, flags: MessageFlags.Ephemeral });
       return;
     }
     const timeRaw = field('completion_time');
     const minutes = timeRaw ? parseHHMMToMinutes(timeRaw) : null;
     if (timeRaw && minutes === null) {
-      await interaction.reply({ content: 'Invalid completion time. Use HH:MM.', ephemeral: true });
+      await interaction.reply({ content: 'Invalid completion time. Use HH:MM.', flags: MessageFlags.Ephemeral });
       return;
     }
     const id = await addHabit({
@@ -154,19 +157,19 @@ export async function handleHabitsModal(interaction: ModalSubmitInteraction): Pr
       completionTimeMinutes: minutes,
     });
     const panel = await buildHabitsPanel(userId, guildId);
-    await interaction.reply({ content: `Added habit #${id}: ${name}.`, ephemeral: true });
+    await interaction.reply({ content: `Added habit #${id}: ${name}.`, flags: MessageFlags.Ephemeral });
     return;
   }
 
   if (interaction.customId === 'habits_edit_modal') {
     const id = Number(field('id'));
     if (!Number.isFinite(id)) {
-      await interaction.reply({ content: 'Invalid habit ID.', ephemeral: true });
+      await interaction.reply({ content: 'Invalid habit ID.', flags: MessageFlags.Ephemeral });
       return;
     }
     const habit = await findActiveHabit(userId, guildId, { id });
     if (!habit) {
-      await interaction.reply({ content: 'Habit not found.', ephemeral: true });
+      await interaction.reply({ content: 'Habit not found.', flags: MessageFlags.Ephemeral });
       return;
     }
     const name = field('name');
@@ -178,7 +181,7 @@ export async function handleHabitsModal(interaction: ModalSubmitInteraction): Pr
       else {
         const parsed = parseHHMMToMinutes(timeRaw);
         if (parsed === null) {
-          await interaction.reply({ content: 'Invalid completion time. Use HH:MM or none.', ephemeral: true });
+          await interaction.reply({ content: 'Invalid completion time. Use HH:MM or none.', flags: MessageFlags.Ephemeral });
           return;
         }
         completionTimeMinutes = parsed;
@@ -189,7 +192,7 @@ export async function handleHabitsModal(interaction: ModalSubmitInteraction): Pr
       description: desc ? desc : undefined,
       completionTimeMinutes,
     });
-    await interaction.reply({ content: `Updated habit #${habit.id}.`, ephemeral: true });
+    await interaction.reply({ content: `Updated habit #${habit.id}.`, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -198,11 +201,11 @@ export async function handleHabitsModal(interaction: ModalSubmitInteraction): Pr
     const numeric = Number(target);
     const habit = await findActiveHabit(userId, guildId, Number.isFinite(numeric) ? { id: numeric } : { name: target });
     if (!habit) {
-      await interaction.reply({ content: 'Habit not found.', ephemeral: true });
+      await interaction.reply({ content: 'Habit not found.', flags: MessageFlags.Ephemeral });
       return;
     }
     const result = await completeHabit({ userId, guildId, habitId: habit.id });
-    await interaction.reply({ content: result.message, ephemeral: true });
+    await interaction.reply({ content: result.message, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -211,21 +214,35 @@ export async function handleHabitsModal(interaction: ModalSubmitInteraction): Pr
     const numeric = Number(target);
     const habit = await findActiveHabit(userId, guildId, Number.isFinite(numeric) ? { id: numeric } : { name: target });
     if (!habit) {
-      await interaction.reply({ content: 'Habit not found.', ephemeral: true });
+      await interaction.reply({ content: 'Habit not found.', flags: MessageFlags.Ephemeral });
       return;
     }
     await removeHabit(userId, guildId, habit.id);
-    await interaction.reply({ content: `Removed habit #${habit.id}: ${habit.name}.`, ephemeral: true });
+    await interaction.reply({ content: `Removed habit #${habit.id}: ${habit.name}.`, flags: MessageFlags.Ephemeral });
   }
+}
+
+export async function autocomplete(interaction: AutocompleteInteraction): Promise<void> {
+  if (!interaction.guildId) {
+    await interaction.respond([]).catch(() => undefined);
+    return;
+  }
+  const query = interaction.options.getFocused().toLowerCase();
+  const habits = await getActiveHabits(interaction.user.id, interaction.guildId);
+  const choices = habits
+    .filter(habit => habit.name.toLowerCase().includes(query) || String(habit.id).includes(query))
+    .slice(0, 25)
+    .map(habit => ({ name: `${habit.name} (#${habit.id})`.slice(0, 100), value: String(habit.id) }));
+  await interaction.respond(choices).catch(() => undefined);
 }
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
     if (!interaction.guildId) {
-      await interaction.reply({ content: 'This command can only be used in a server.', ephemeral: true });
+      await interaction.reply({ content: 'This command can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const completeTarget = interaction.options.getString('complete');
     if (completeTarget) {
       const proof = interaction.options.getAttachment('proof') as Attachment | null;
@@ -245,7 +262,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: 'An error occurred while handling habits.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: 'An error occurred while handling habits.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: 'An error occurred while handling habits.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   }
 }

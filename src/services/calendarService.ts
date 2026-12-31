@@ -20,6 +20,7 @@ const REMINDER_DELAY = 3; // Minutes after task start to send reminder
 const activeReminders = new Map<string, { timeout: NodeJS.Timeout; eventTime: number }>();
 const eventCache = new Map<string, { date: string; events: Map<string, any> }>(); // guildId-userId -> { date, events }
 const authErrorsNotified = new Set<string>(); // Track calendars with auth errors already notified
+let calendarCheckRunning = false;
 
 function isPlaceholderCalendarId(value?: string | null): boolean {
   if (!value) return true;
@@ -455,6 +456,10 @@ function scheduleReminder(
  * Check all calendars for upcoming events
  */
 async function checkCalendars(client: Client): Promise<void> {
+  if (calendarCheckRunning) return;
+  calendarCheckRunning = true;
+
+  try {
   const config = loadConfig();
   const reminderDelayMinutes = config.reminderDelayMinutes ?? REMINDER_DELAY;
 
@@ -561,6 +566,9 @@ async function checkCalendars(client: Client): Promise<void> {
       }
     }
   }
+  } finally {
+    calendarCheckRunning = false;
+  }
 }
 
 /**
@@ -568,19 +576,22 @@ async function checkCalendars(client: Client): Promise<void> {
  */
 export function startCalendarMonitoring(client: Client): void {
   console.log('📅 Calendar monitoring service started');
-  
+
+  const runCheck = () => {
+    checkCalendars(client).catch(err => {
+      console.error('Error checking calendars:', err);
+    });
+  };
+
   // Initial check
   checkCalendars(client).catch(err => {
     console.error('Error in initial calendar check:', err);
     console.log('ℹ️  Calendar monitoring will continue. Make sure credentials.json and token.json are set up.');
   });
-  
+
   // Check every minute
-  setInterval(() => {
-    checkCalendars(client).catch(err => {
-      console.error('Error checking calendars:', err);
-    });
-  }, CHECK_INTERVAL);
+  const interval = setInterval(runCheck, CHECK_INTERVAL);
+  if (typeof interval.unref === 'function') interval.unref();
 }
 
 /**

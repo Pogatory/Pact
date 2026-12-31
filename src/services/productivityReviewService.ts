@@ -63,8 +63,10 @@ export function startProductivityReviewScheduler(client: Client): void {
       console.error('Error in productivity review scheduler:', error);
     });
   };
-  setTimeout(runCheck, 8_000);
-  setInterval(runCheck, 60 * 1000);
+  const initial = setTimeout(runCheck, 8_000);
+  if (typeof initial.unref === 'function') initial.unref();
+  const interval = setInterval(runCheck, 60 * 1000);
+  if (typeof interval.unref === 'function') interval.unref();
   console.log('📈 Productivity review scheduler started');
 }
 

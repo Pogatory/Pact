@@ -10,10 +10,12 @@ import {
   SlashCommandBuilder,
   TextInputBuilder,
   TextInputStyle,
+  MessageFlags,
 } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
 import { getUserTimeZone } from '../utils/timezone';
+import { buildTextInput } from '../utils/discordComponents';
 import { formatNoteDateTime, parseUserDateTime } from '../utils/timeParsing';
 
 const DATE_HELP = 'Use `in 2h`, `tomorrow 09:00`, `2026-01-02 18:30`, `18:30`, or `none`.';
@@ -33,7 +35,7 @@ export const data = new SlashCommandBuilder()
 
 const textField = (id: string, label: string, required = false, style = TextInputStyle.Short) =>
   new ActionRowBuilder<TextInputBuilder>().addComponents(
-    new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(style).setRequired(required)
+    buildTextInput({ id, label, required, style })
   );
 
 export async function buildNotesPanel(userId: string, guildId: string, includeCleared = false): Promise<{ embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] }> {
@@ -101,7 +103,7 @@ export async function handleNotesButton(interaction: ButtonInteraction): Promise
     modal.setCustomId('notes_delete_modal').setTitle('Delete Note');
     modal.addComponents(textField('id', 'Note ID', true));
   } else {
-    await interaction.reply({ content: 'Unknown notes action.', ephemeral: true });
+    await interaction.reply({ content: 'Unknown notes action.', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.showModal(modal);
@@ -117,7 +119,7 @@ export async function handleNotesModal(interaction: ModalSubmitInteraction): Pro
   if (interaction.customId === 'notes_add_modal') {
     const content = field('content');
     if (!content) {
-      await interaction.reply({ content: 'Note content cannot be empty.', ephemeral: true });
+      await interaction.reply({ content: 'Note content cannot be empty.', flags: MessageFlags.Ephemeral });
       return;
     }
     const reminderRaw = field('reminder');
@@ -125,7 +127,7 @@ export async function handleNotesModal(interaction: ModalSubmitInteraction): Pro
     if (reminderRaw) {
       const parsed = parseDateInput(reminderRaw, timezone);
       if (!parsed.ok) {
-        await interaction.reply({ content: `Invalid reminder date/time. ${DATE_HELP}`, ephemeral: true });
+        await interaction.reply({ content: `Invalid reminder date/time. ${DATE_HELP}`, flags: MessageFlags.Ephemeral });
         return;
       }
       reminderIso = parsed.iso;
@@ -139,19 +141,19 @@ export async function handleNotesModal(interaction: ModalSubmitInteraction): Pro
        VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
       [userId, guildId, content, priority, reminderIso, now, now]
     );
-    await interaction.reply({ content: 'Added note.', ephemeral: true });
+    await interaction.reply({ content: 'Added note.', flags: MessageFlags.Ephemeral });
     return;
   }
 
   if (interaction.customId === 'notes_edit_modal') {
     const id = Number(field('id'));
     if (!Number.isFinite(id)) {
-      await interaction.reply({ content: 'Invalid note ID.', ephemeral: true });
+      await interaction.reply({ content: 'Invalid note ID.', flags: MessageFlags.Ephemeral });
       return;
     }
     const note = await dbGet<any>(db, 'SELECT * FROM fleeting_notes WHERE id = ? AND user_id = ?', [id, userId]);
     if (!note) {
-      await interaction.reply({ content: `Note #${id} was not found.`, ephemeral: true });
+      await interaction.reply({ content: `Note #${id} was not found.`, flags: MessageFlags.Ephemeral });
       return;
     }
     const content = field('content') || note.content;
@@ -162,7 +164,7 @@ export async function handleNotesModal(interaction: ModalSubmitInteraction): Pro
     if (reminderRaw) {
       const parsed = parseDateInput(reminderRaw, timezone);
       if (!parsed.ok) {
-        await interaction.reply({ content: `Invalid reminder date/time. ${DATE_HELP}`, ephemeral: true });
+        await interaction.reply({ content: `Invalid reminder date/time. ${DATE_HELP}`, flags: MessageFlags.Ephemeral });
         return;
       }
       reminderIso = parsed.iso;
@@ -172,7 +174,7 @@ export async function handleNotesModal(interaction: ModalSubmitInteraction): Pro
       `UPDATE fleeting_notes SET content = ?, priority = ?, reminder_at = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
       [content, priority, reminderIso, new Date().toISOString(), id, userId]
     );
-    await interaction.reply({ content: `Updated note #${id}.`, ephemeral: true });
+    await interaction.reply({ content: `Updated note #${id}.`, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -183,31 +185,31 @@ export async function handleNotesModal(interaction: ModalSubmitInteraction): Pro
       `UPDATE fleeting_notes SET status = 'cleared', reminder_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?`,
       [new Date().toISOString(), id, userId]
     );
-    await interaction.reply({ content: result.changes > 0 ? `Cleared note #${id}.` : `Note #${id} was not found.`, ephemeral: true });
+    await interaction.reply({ content: result.changes > 0 ? `Cleared note #${id}.` : `Note #${id} was not found.`, flags: MessageFlags.Ephemeral });
     return;
   }
 
   if (interaction.customId === 'notes_delete_modal') {
     const id = Number(field('id'));
     const result = await dbRun(db, 'DELETE FROM fleeting_notes WHERE id = ? AND user_id = ?', [id, userId]);
-    await interaction.reply({ content: result.changes > 0 ? `Deleted note #${id}.` : `Note #${id} was not found.`, ephemeral: true });
+    await interaction.reply({ content: result.changes > 0 ? `Deleted note #${id}.` : `Note #${id} was not found.`, flags: MessageFlags.Ephemeral });
   }
 }
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
     if (!interaction.guildId) {
-      await interaction.reply({ content: 'This command can only be used in a server.', ephemeral: true });
+      await interaction.reply({ content: 'This command can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     await interaction.editReply(await buildNotesPanel(interaction.user.id, interaction.guildId));
   } catch (error) {
     console.error('Error in /notes command:', error);
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: 'An error occurred while handling notes.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: 'An error occurred while handling notes.', ephemeral: true });
+      await interaction.reply({ content: 'An error occurred while handling notes.', flags: MessageFlags.Ephemeral });
     }
   }
 }

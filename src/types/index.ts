@@ -85,6 +85,8 @@ export interface ResolvedAiConfig {
   enabled: boolean;
   model: string;
   decisionModel: string;
+  fallbackModel: string;
+  decisionFallbackModel: string;
   historyLimit: number;
   followUpMessages: number;
   reasoning: AiReasoningEffort;

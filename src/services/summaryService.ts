@@ -22,9 +22,15 @@ let summaryCheckRunning = false;
  * Start daily summary scheduler - checks every minute
  */
 export function startDailySummaryScheduler(client: Client): void {
-  setInterval(async () => {
-    await checkAndSendSummaries(client);
-  }, 60 * 1000);
+  const runCheck = () => {
+    checkAndSendSummaries(client).catch(error => {
+      console.error('Error in daily summary scheduler:', error);
+    });
+  };
+  const initial = setTimeout(runCheck, 5_000);
+  if (typeof initial.unref === 'function') initial.unref();
+  const interval = setInterval(runCheck, 60 * 1000);
+  if (typeof interval.unref === 'function') interval.unref();
 
   console.log('📊 Daily summary scheduler started');
 }

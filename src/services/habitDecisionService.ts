@@ -2,11 +2,11 @@ import { Attachment } from 'discord.js';
 import { getAiConfig } from '../utils/config';
 import { askDecisions, downloadAttachmentImage, getNoulBoolean } from './decisionService';
 
-function getDecisionConfig(): { apiKey: string; model: string } | null {
+function getDecisionConfig(): { apiKey: string; model: string; fallbackModel: string } | null {
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
   if (!apiKey) return null;
   const aiConfig = getAiConfig();
-  return { apiKey, model: aiConfig.decisionModel };
+  return { apiKey, model: aiConfig.decisionModel, fallbackModel: aiConfig.decisionFallbackModel };
 }
 
 export interface CustomHabitDecisionResult {
@@ -49,6 +49,7 @@ export async function evaluateCustomHabitCompletion({
   const answers = await askDecisions({
     apiKey: config.apiKey,
     model: config.model,
+    fallbackModel: config.fallbackModel,
     state,
     questions: {
       proof_valid: {

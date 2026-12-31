@@ -4,11 +4,13 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
   TextChannel,
+  MessageFlags,
 } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbGet } from '../database/helpers';
 import { buildDailySummaryMessage } from '../services/summaryService';
 import { loadConfig, saveConfig } from '../utils/config';
+import { shutdownGracefully } from '../utils/lifecycle';
 import { setErrorLoggerAdmin } from '../utils/errorLogger';
 import { FEATURE_FLAGS, getUserFeatureFlags } from '../utils/featureFlags';
 
@@ -73,7 +75,7 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction: ChatInputCommandInteraction, forcedSub?: string): Promise<void> {
   try {
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const sub = forcedSub ?? interaction.options.getSubcommand();
     const config = loadConfig();
 
@@ -223,7 +225,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
     if (sub === 'shutdown') {
       await interaction.editReply({ content: '🛑 Shutting down bot... Goodbye! 👋' });
       console.log(`🛑 Shutdown command issued by ${interaction.user.tag}`);
-      setTimeout(() => process.exit(0), 1000);
+      setTimeout(() => void shutdownGracefully('config shutdown'), 1000);
       return;
     }
 
@@ -233,7 +235,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: 'An error occurred while handling configuration.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: 'An error occurred while handling configuration.', ephemeral: true });
+      await interaction.reply({ content: 'An error occurred while handling configuration.', flags: MessageFlags.Ephemeral });
     }
   }
 }

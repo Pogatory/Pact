@@ -11,11 +11,13 @@ import {
   SlashCommandBuilder,
   TextInputBuilder,
   TextInputStyle,
+  MessageFlags,
 } from 'discord.js';
 import { getAuthUrl } from '../services/googleAuth';
 import { getDb } from '../database/db';
 import { dbGet } from '../database/helpers';
 import { buildDailySummaryMessage, sendToSummaryPlace } from '../services/summaryService';
+import { buildTextInput, clip } from '../utils/discordComponents';
 import { loadConfig, saveConfig } from '../utils/config';
 import { setErrorLoggerAdmin } from '../utils/errorLogger';
 
@@ -143,12 +145,7 @@ async function buildConfigPage(
 
 const textField = (id: string, label: string, required = false, value?: string) =>
   new ActionRowBuilder<TextInputBuilder>().addComponents(
-    new TextInputBuilder()
-      .setCustomId(id)
-      .setLabel(label)
-      .setStyle(TextInputStyle.Short)
-      .setRequired(required)
-      .setValue(value ?? '')
+    buildTextInput({ id, label, required, value, style: TextInputStyle.Short })
   );
 
 export async function handleConfigButton(interaction: ButtonInteraction): Promise<void> {
@@ -192,7 +189,7 @@ export async function handleConfigButton(interaction: ButtonInteraction): Promis
       textField('user_id', 'User ID (for add)', false)
     );
   } else {
-    await interaction.reply({ content: 'Unknown config action.', ephemeral: true });
+    await interaction.reply({ content: 'Unknown config action.', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.showModal(modal);
@@ -216,44 +213,58 @@ export async function handleConfigModal(interaction: ModalSubmitInteraction): Pr
     if (Number.isFinite(history) && history >= 1) ai.historyLimit = Math.min(100, Math.floor(history));
     if (Number.isFinite(followUp) && followUp >= 0) ai.followUpMessages = Math.min(100, Math.floor(followUp));
     saveConfig(config);
-    await interaction.reply({ content: '✅ AI configuration updated.', ephemeral: true });
+    await interaction.reply({ content: '✅ AI configuration updated.', flags: MessageFlags.Ephemeral });
     return;
   }
   if (interaction.customId === 'config_reminder_modal') {
     const delay = Number(field('delay_minutes'));
     if (!Number.isFinite(delay) || delay < 0 || delay > 60) {
-      await interaction.reply({ content: '❌ Delay must be 0-60 minutes.', ephemeral: true });
+      await interaction.reply({ content: '❌ Delay must be 0-60 minutes.', flags: MessageFlags.Ephemeral });
       return;
     }
     config.reminderDelayMinutes = Math.floor(delay);
     saveConfig(config);
-    await interaction.reply({ content: `✅ Reminder delay updated to ${config.reminderDelayMinutes} minute(s).`, ephemeral: true });
+    await interaction.reply({ content: `✅ Reminder delay updated to ${config.reminderDelayMinutes} minute(s).`, flags: MessageFlags.Ephemeral });
     return;
   }
   if (interaction.customId === 'config_admin_modal') {
     const userId = field('user_id');
     if (!/^\d+$/.test(userId)) {
-      await interaction.reply({ content: '❌ Invalid user ID.', ephemeral: true });
+      await interaction.reply({ content: '❌ Invalid user ID.', flags: MessageFlags.Ephemeral });
       return;
     }
     config.adminUserId = userId;
     saveConfig(config);
     setErrorLoggerAdmin(userId);
-    await interaction.reply({ content: `✅ Error-log admin set to <@${userId}>.`, ephemeral: true });
+    await interaction.reply({ content: `✅ Error-log admin set to <@${userId}>.`, flags: MessageFlags.Ephemeral });
     return;
   }
   if (interaction.customId === 'config_setup_modal') {
     if (!guildId) {
-      await interaction.reply({ content: '❌ Server-only.', ephemeral: true });
+      await interaction.reply({ content: '❌ Server-only.', flags: MessageFlags.Ephemeral });
       return;
     }
     if (!config.guilds[guildId]) config.guilds[guildId] = {};
-    const voice = field('voice_channel_id');
-    const log = field('log_channel_id');
+    const cleanId = (value: string) => value.replace(/^<#(\d+)>$/, '$1');
+    const voice = cleanId(field('voice_channel_id'));
+    const log = cleanId(field('log_channel_id'));
+    const guild = interaction.guild;
+    for (const [name, value] of [['voice', voice], ['log', log]] as const) {
+      if (!value) continue;
+      if (!/^\d+$/.test(value)) {
+        await interaction.reply({ content: `❌ Invalid ${name} channel ID.`, flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const channel = guild?.channels.cache.get(value) ?? await guild?.channels.fetch(value).catch(() => null);
+      if (!channel) {
+        await interaction.reply({ content: `❌ ${name === 'voice' ? 'Voice' : 'Log'} channel not found in this server.`, flags: MessageFlags.Ephemeral });
+        return;
+      }
+    }
     if (voice) config.guilds[guildId].voiceChannelId = voice;
     if (log) config.guilds[guildId].logChannelId = log;
     saveConfig(config);
-    await interaction.reply({ content: '✅ Channel setup updated.', ephemeral: true });
+    await interaction.reply({ content: '✅ Channel setup updated.', flags: MessageFlags.Ephemeral });
     return;
   }
   if (interaction.customId === 'config_debug_summary_modal') {
@@ -273,12 +284,12 @@ export async function handleConfigModal(interaction: ModalSubmitInteraction): Pr
       { embeds: message.embeds, files: message.files },
       `<@${targetId}> (Debug summary requested by <@${interaction.user.id}>)`
     );
-    await interaction.reply({ content: sent ? `✅ Debug summary sent for <@${targetId}>.` : '❌ Could not deliver debug summary (no DM or channel configured).', ephemeral: true });
+    await interaction.reply({ content: sent ? `✅ Debug summary sent for <@${targetId}>.` : '❌ Could not deliver debug summary (no DM or channel configured).', flags: MessageFlags.Ephemeral });
     return;
   }
   if (interaction.customId === 'config_calendar_modal') {
     if (!guildId) {
-      await interaction.reply({ content: '❌ Server-only.', ephemeral: true });
+      await interaction.reply({ content: '❌ Server-only.', flags: MessageFlags.Ephemeral });
       return;
     }
     const action = field('action').toLowerCase();
@@ -290,35 +301,35 @@ export async function handleConfigModal(interaction: ModalSubmitInteraction): Pr
         delete calendars[label];
         if (Object.keys(calendars).length === 0) delete config.guilds[guildId].googleCalendar;
         saveConfig(config);
-        await interaction.reply({ content: `✅ Removed calendar "${label}".`, ephemeral: true });
+        await interaction.reply({ content: `✅ Removed calendar "${label}".`, flags: MessageFlags.Ephemeral });
       } else {
-        await interaction.reply({ content: `❌ No calendar "${label}" found.`, ephemeral: true });
+        await interaction.reply({ content: `❌ No calendar "${label}" found.`, flags: MessageFlags.Ephemeral });
       }
       return;
     }
     const calendarId = field('calendar_id');
     const userId = field('user_id');
     if (action !== 'add' || !calendarId || !/^\d+$/.test(userId)) {
-      await interaction.reply({ content: '❌ For add, provide calendar_id and numeric user_id.', ephemeral: true });
+      await interaction.reply({ content: '❌ For add, provide calendar_id and numeric user_id.', flags: MessageFlags.Ephemeral });
       return;
     }
     if (!config.guilds[guildId].googleCalendar) config.guilds[guildId].googleCalendar = {};
     config.guilds[guildId].googleCalendar![label] = { calendarId, userId };
     saveConfig(config);
-    await interaction.reply({ content: `✅ Added calendar "${label}" for <@${userId}>.`, ephemeral: true });
+    await interaction.reply({ content: `✅ Added calendar "${label}" for <@${userId}>.`, flags: MessageFlags.Ephemeral });
   }
 }
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     await interaction.editReply(await buildConfigPage(interaction, 0));
   } catch (error) {
     console.error('Error in /config command:', error);
     if (interaction.replied || interaction.deferred) {
       await interaction.editReply({ content: '❌ An error occurred while handling configuration.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: '❌ An error occurred while handling configuration.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: '❌ An error occurred while handling configuration.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   }
 }

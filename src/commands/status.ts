@@ -4,6 +4,7 @@ import {
   ButtonStyle,
   ButtonInteraction,
   ChatInputCommandInteraction,
+  MessageFlags,
   EmbedBuilder,
   ModalBuilder,
   ModalSubmitInteraction,
@@ -19,6 +20,7 @@ import {
   isLockdownActive,
   upsertAccountabilitySettings,
 } from '../services/accountabilityService';
+import { buildTextInput } from '../utils/discordComponents';
 import { getUserTasks } from '../services/taskService';
 import { isLateForTaskGroup } from '../utils/lateDetection';
 import { formatNoteDateTime, parseDurationMinutes } from '../utils/timeParsing';
@@ -252,7 +254,7 @@ export async function handleStatusPageButton(interaction: ButtonInteraction): Pr
   if (interaction.customId === 'status_lockdown_stop') {
     const settings = await getAccountabilitySettings(userId, guildId);
     if (!settings || (!settings.lockdownUntil && !settings.lockdownStartedAt)) {
-      await interaction.reply({ content: 'Lockdown is already off.', ephemeral: true });
+      await interaction.reply({ content: 'Lockdown is already off.', flags: MessageFlags.Ephemeral });
       return;
     }
     settings.lockdownUntil = null;
@@ -266,14 +268,14 @@ export async function handleStatusPageButton(interaction: ButtonInteraction): Pr
     modal.setCustomId('status_invite_modal').setTitle('Invite Accountability Partner');
     modal.addComponents(
       new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder().setCustomId('user_id').setLabel('Partner Discord user ID').setStyle(TextInputStyle.Short).setRequired(true)
+        buildTextInput({ id: 'user_id', label: 'Partner Discord name or ID', required: true, style: TextInputStyle.Short })
       )
     );
   } else if (interaction.customId === 'status_remove_partner') {
     modal.setCustomId('status_remove_partner_modal').setTitle('Remove Accountability Partner');
     modal.addComponents(
       new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder().setCustomId('user_id').setLabel('Partner Discord user ID').setStyle(TextInputStyle.Short).setRequired(true)
+        buildTextInput({ id: 'user_id', label: 'Partner Discord name or ID', required: true, style: TextInputStyle.Short })
       )
     );
   } else if (interaction.customId === 'status_acct_settings') {
@@ -281,14 +283,14 @@ export async function handleStatusPageButton(interaction: ButtonInteraction): Pr
     modal.setCustomId('status_acct_modal').setTitle('Accountability Settings');
     const field = (id: string, label: string, value: string, required = false) =>
       new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(TextInputStyle.Short).setValue(value).setRequired(required)
+        buildTextInput({ id, label, value, required, style: TextInputStyle.Short })
       );
     modal.addComponents(
       field('enabled', 'Enabled (true/false)', String(settings.enabled)),
       field('threshold', 'Completion threshold (0-100)', String(settings.completionThreshold)),
       field('grace', 'Start grace minutes', String(settings.startGraceMinutes)),
       field('daily_check', 'Daily check time (HH:MM)', settings.dailyCheckTime),
-      field('alerts', 'Alerts: not_started,completion_rate,habit_missed', [
+      field('alerts', 'Alerts (comma-separated)', [
         settings.notStartedEnabled ? 'not_started' : '',
         settings.completionRateEnabled ? 'completion_rate' : '',
         settings.habitMissedEnabled ? 'habit_missed' : '',
@@ -298,14 +300,49 @@ export async function handleStatusPageButton(interaction: ButtonInteraction): Pr
     modal.setCustomId('status_lockdown_modal').setTitle('Start Lockdown');
     modal.addComponents(
       new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder().setCustomId('duration').setLabel('Duration (e.g. 2h, 90m, 1d)').setStyle(TextInputStyle.Short).setRequired(true)
+        buildTextInput({ id: 'duration', label: 'Duration (e.g. 2h, 90m, 1d)', required: true, style: TextInputStyle.Short })
       )
     );
   } else {
-    await interaction.reply({ content: 'Unknown status action.', ephemeral: true });
+    await interaction.reply({ content: 'Unknown status action.', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.showModal(modal);
+}
+
+async function resolvePartnerMatches(
+  interaction: ButtonInteraction | ModalSubmitInteraction,
+  input: string,
+  candidateIds: string[] = []
+): Promise<string[]> {
+  const cleaned = input.trim().replace(/^<@!?(\d+)>$/, '$1');
+  if (!cleaned) return [];
+  if (/^\d{15,25}$/.test(cleaned)) return [cleaned];
+  const query = cleaned.replace(/^@/, '').toLowerCase();
+  const matches = (user: { id: string; username: string; globalName?: string | null }, displayName?: string | null) =>
+    [user.username, user.globalName, displayName]
+      .filter((name): name is string => Boolean(name))
+      .some(name => name.toLowerCase() === query);
+  const found = new Set<string>();
+  for (const id of candidateIds) {
+    const user = await interaction.client.users.fetch(id).catch(() => null);
+    if (user && !user.bot && matches(user)) found.add(user.id);
+  }
+  const guild = interaction.guild;
+  if (guild) {
+    const members = await guild.members.fetch({ query, limit: 25 }).catch(() => null);
+    if (members) {
+      for (const member of members.values()) {
+        if (!member.user.bot && matches(member.user, member.displayName)) found.add(member.user.id);
+      }
+    }
+  }
+  return Array.from(found);
+}
+
+function ambiguousPartnerReply(ids: string[]): string {
+  const list = ids.slice(0, 10).map(id => `<@${id}>`).join(', ');
+  return `Multiple users matched: ${list}. Please use their Discord ID.`;
 }
 
 export async function handleStatusModal(interaction: ModalSubmitInteraction): Promise<void> {
@@ -313,14 +350,19 @@ export async function handleStatusModal(interaction: ModalSubmitInteraction): Pr
   const guildId = interaction.guildId!;
   const db = getDb();
   const replyAndRefresh = async (content: string) => {
-    await interaction.reply({ content, ephemeral: true });
+    await interaction.reply({ content, flags: MessageFlags.Ephemeral });
   };
 
   if (interaction.customId === 'status_invite_modal') {
-    const targetId = interaction.fields.getTextInputValue('user_id').trim();
-    const target = await interaction.client.users.fetch(targetId).catch(() => null);
+    const matches = await resolvePartnerMatches(interaction, interaction.fields.getTextInputValue('user_id'));
+    if (matches.length > 1) {
+      await replyAndRefresh(ambiguousPartnerReply(matches));
+      return;
+    }
+    const targetId = matches[0];
+    const target = targetId ? await interaction.client.users.fetch(targetId).catch(() => null) : null;
     if (!target || target.bot || target.id === userId) {
-      await replyAndRefresh('Invalid partner user.');
+      await replyAndRefresh('Could not find that user by name or ID in this server.');
       return;
     }
     const existing = await dbGet<any>(
@@ -363,7 +405,18 @@ export async function handleStatusModal(interaction: ModalSubmitInteraction): Pr
   }
 
   if (interaction.customId === 'status_remove_partner_modal') {
-    const targetId = interaction.fields.getTextInputValue('user_id').trim();
+    const links = await dbAll<any>(db, 'SELECT user_id, partner_user_id FROM accountability_links WHERE user_id = ? OR partner_user_id = ?', [userId, userId]);
+    const candidates = Array.from(new Set(links.flatMap(l => [l.user_id, l.partner_user_id]).filter(id => id !== userId)));
+    const matches = await resolvePartnerMatches(interaction, interaction.fields.getTextInputValue('user_id'), candidates);
+    if (matches.length > 1) {
+      await replyAndRefresh(ambiguousPartnerReply(matches));
+      return;
+    }
+    const targetId = matches[0];
+    if (!targetId) {
+      await replyAndRefresh('Could not find an accountability partner with that name or ID.');
+      return;
+    }
     const result = await dbRun(
       db,
       `DELETE FROM accountability_links WHERE (user_id = ? AND partner_user_id = ?) OR (user_id = ? AND partner_user_id = ?)`,
@@ -376,16 +429,30 @@ export async function handleStatusModal(interaction: ModalSubmitInteraction): Pr
   if (interaction.customId === 'status_acct_modal') {
     const settings = await ensureAccountabilitySettings(userId, guildId);
     const enabled = interaction.fields.getTextInputValue('enabled').trim().toLowerCase();
-    const threshold = Number(interaction.fields.getTextInputValue('threshold'));
-    const grace = Number(interaction.fields.getTextInputValue('grace'));
+    const thresholdRaw = interaction.fields.getTextInputValue('threshold').trim();
+    const graceRaw = interaction.fields.getTextInputValue('grace').trim();
+    const threshold = Number(thresholdRaw);
+    const grace = Number(graceRaw);
     const dailyCheck = normalizeHHMM(interaction.fields.getTextInputValue('daily_check'));
     if (!dailyCheck) {
       await replyAndRefresh('Invalid daily check time. Use HH:MM.');
       return;
     }
-    if (enabled === 'true' || enabled === 'false') settings.enabled = enabled === 'true';
-    if (Number.isFinite(threshold)) settings.completionThreshold = Math.max(0, Math.min(100, threshold));
-    if (Number.isFinite(grace)) settings.startGraceMinutes = Math.max(0, grace);
+    if (enabled !== 'true' && enabled !== 'false') {
+      await replyAndRefresh('Enabled must be `true` or `false`.');
+      return;
+    }
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) {
+      await replyAndRefresh('Completion threshold must be a number from 0 to 100.');
+      return;
+    }
+    if (!Number.isFinite(grace) || grace < 0) {
+      await replyAndRefresh('Start grace must be a non-negative number of minutes.');
+      return;
+    }
+    settings.enabled = enabled === 'true';
+    settings.completionThreshold = threshold;
+    settings.startGraceMinutes = grace;
     settings.dailyCheckTime = dailyCheck;
     const alerts = interaction.fields.getTextInputValue('alerts').toLowerCase();
     settings.notStartedEnabled = alerts.includes('not_started');
@@ -414,10 +481,10 @@ export async function handleStatusModal(interaction: ModalSubmitInteraction): Pr
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
     if (!interaction.guildId) {
-      await interaction.reply({ content: '❌ This command can only be used in a server.', ephemeral: true });
+      await interaction.reply({ content: '❌ This command can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const target = interaction.options.getUser('user') || interaction.user;
     await interaction.editReply(await buildStatusPage(interaction, target.id, 0));
   } catch (error) {
@@ -425,7 +492,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: '❌ An error occurred while building status.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: '❌ An error occurred while building status.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: '❌ An error occurred while building status.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   }
 }

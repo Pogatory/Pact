@@ -7,6 +7,7 @@ export const DECISION_THRESHOLD = 0.5;
 export interface DecisionRequestParams {
   apiKey: string;
   model: string;
+  fallbackModel?: string;
   state: any;
   questions: Record<string, any>;
   timeoutMs?: number;
@@ -16,7 +17,16 @@ export interface DecisionRequestParams {
  * Call OpenRouter's Decisions endpoint. Returns the typed answers map or null
  * on any error (callers should apply their own safe fallback).
  */
-export async function askDecisions({
+export async function askDecisions(params: DecisionRequestParams): Promise<Record<string, any> | null> {
+  const models = [...new Set([params.model, params.fallbackModel].filter(Boolean))] as string[];
+  for (const model of models) {
+    const answers = await askDecisionsOnce({ ...params, model });
+    if (answers) return answers;
+  }
+  return null;
+}
+
+async function askDecisionsOnce({
   apiKey,
   model,
   state,

@@ -6,6 +6,7 @@ import { initDatabase } from './database/db';
 import { startCalendarMonitoring } from './services/calendarService';
 import { initErrorLogger, logError } from './utils/errorLogger';
 import { loadConfig } from './utils/config';
+import { registerShutdownClient, shutdownGracefully } from './utils/lifecycle';
 
 dotenv.config();
 
@@ -34,6 +35,7 @@ const client = new Client({
 }) as ExtendedClient;
 
 client.commands = new Collection();
+registerShutdownClient(client);
 
 // Load commands
 const commandsPath = path.join(__dirname, 'commands');
@@ -84,6 +86,9 @@ client.once('ready', () => {
   // Purge invalid (too short / too long) sessions now and every 15 minutes
   startSessionMaintenance();
 
+  const { restoreSessionTimers } = require('./services/sessionService');
+  restoreSessionTimers(client).catch((err: unknown) => console.error('Error restoring session timers:', err));
+
   startCalendarMonitoring(client);
   
   const { startDailySummaryScheduler } = require('./services/summaryService');
@@ -105,6 +110,10 @@ client.once('ready', () => {
   startSelfRegulationScheduler(client);
 });
 
+// Handle process signals with cleanup
+process.on('SIGINT', () => void shutdownGracefully('SIGINT'));
+process.on('SIGTERM', () => void shutdownGracefully('SIGTERM'));
+
 // Handle network errors gracefully
 client.on('error', async (error) => {
   await logError(error, 'Discord Client Error', true);
@@ -117,7 +126,7 @@ process.on('unhandledRejection', async (error: Error) => {
 process.on('uncaughtException', async (error: Error) => {
   await logError(error, 'Uncaught Exception', true);
   // Give time for error to be logged and sent
-  setTimeout(() => process.exit(1), 2000);
+  setTimeout(() => void shutdownGracefully('uncaught exception', 1), 2000);
 });
 
 // Login with error handling

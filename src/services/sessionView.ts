@@ -4,6 +4,7 @@ import {
   EmbedBuilder,
   SlashCommandBuilder,
   StringSelectMenuBuilder,
+  MessageFlags,
 } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
@@ -86,7 +87,7 @@ export const data = new SlashCommandBuilder()
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
     if (!interaction.guildId) {
-      await interaction.reply({ content: '❌ This command can only be used in a server.', ephemeral: true });
+      await interaction.reply({ content: '❌ This command can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -108,7 +109,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     } else if (sub === 'modify') {
       await handleModify(interaction, guildId, userId);
     } else {
-      await interaction.reply({ content: 'Unknown session subcommand.', ephemeral: true });
+      await interaction.reply({ content: 'Unknown session subcommand.', flags: MessageFlags.Ephemeral });
     }
   } catch (error) {
     console.error('Error in /session command:', error);
@@ -116,7 +117,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     if (interaction.replied || interaction.deferred) {
       await interaction.editReply({ content: '❌ An error occurred while handling your session.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: '❌ An error occurred while handling your session.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: '❌ An error occurred while handling your session.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   }
 }
@@ -198,7 +199,7 @@ async function handleBreak(interaction: ChatInputCommandInteraction, userId: str
   if (!activeSession) {
     await interaction.reply({
       content: '❌ You need to be in an active focus session to take a break!',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -216,7 +217,7 @@ async function handleBreak(interaction: ChatInputCommandInteraction, userId: str
   if (focusDurationMinutes < 5) {
     await interaction.reply({
       content: '❌ You need to focus for at least 5 minutes before taking a break!',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -283,7 +284,7 @@ export async function handleTask(
   if (!session) {
     await interaction.reply({
       content: "❌ You don't have an active focus session. Join the focus voice channel first!",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -295,7 +296,7 @@ export async function handleTask(
   if (events.length === 0) {
     await interaction.reply({
       content: '📅 No tasks found for today. Connect Google Calendar with `/calendar add` or Notion with `/notion connect`.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
     return;
   }
@@ -403,7 +404,7 @@ async function handleModify(
   guildId: string,
   userId: string
 ): Promise<void> {
-  await interaction.deferReply({ ephemeral: true });
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
   const timeInput = interaction.options.getString('time', true).trim();
   const match = timeInput.match(/^(\d{1,2}):(\d{2})$/);

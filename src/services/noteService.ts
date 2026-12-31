@@ -31,8 +31,10 @@ export function startNoteScheduler(client: Client): void {
       console.error('Error in fleeting note scheduler:', error);
     });
   };
-  setTimeout(runCheck, 5_000);
-  setInterval(runCheck, 60 * 1000);
+  const initial = setTimeout(runCheck, 5_000);
+  if (typeof initial.unref === 'function') initial.unref();
+  const interval = setInterval(runCheck, 60 * 1000);
+  if (typeof interval.unref === 'function') interval.unref();
   console.log('🗒️ Fleeting note scheduler started');
 }
 

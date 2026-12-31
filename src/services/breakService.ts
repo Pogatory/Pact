@@ -6,12 +6,14 @@ import {
   TextInputStyle,
   ActionRowBuilder,
   Client,
+  MessageFlags,
 } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbGet } from '../database/helpers';
 import { logBreakStart } from '../database/queries';
 import { cancelSessionTimeout, scheduleBreakEnd, updateBreakStatus } from './sessionService';
 import { getInteractionDisplayName } from '../utils/userNames';
+import { buildTextInput } from '../utils/discordComponents';
 
 /**
  * Shared break-start flow used by both the select menu and the custom modal.
@@ -48,14 +50,15 @@ export async function handleBreakSelection(interaction: StringSelectMenuInteract
         .setCustomId('custom_break_modal')
         .setTitle('Custom Break Duration');
 
-      const durationInput = new TextInputBuilder()
-        .setCustomId('break_minutes')
-        .setLabel('How many minutes do you need?')
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder('Enter number of minutes (e.g., 15)')
-        .setRequired(true)
-        .setMinLength(1)
-        .setMaxLength(3);
+      const durationInput = buildTextInput({
+        id: 'break_minutes',
+        label: 'How many minutes do you need?',
+        style: TextInputStyle.Short,
+        placeholder: 'Enter number of minutes (e.g., 15)',
+        required: true,
+        minLength: 1,
+        maxLength: 3,
+      });
 
       const row = new ActionRowBuilder<TextInputBuilder>().addComponents(durationInput);
       modal.addComponents(row);
@@ -78,7 +81,7 @@ export async function handleBreakSelection(interaction: StringSelectMenuInteract
     ) {
       await interaction.reply({
         content: '❌ Invalid break duration!',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -87,7 +90,7 @@ export async function handleBreakSelection(interaction: StringSelectMenuInteract
     const userName = getInteractionDisplayName(interaction);
     const guildId = interaction.guildId;
     if (!guildId) {
-      await interaction.reply({ content: '❌ This can only be used in a server.', ephemeral: true });
+      await interaction.reply({ content: '❌ This can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -101,7 +104,7 @@ export async function handleBreakSelection(interaction: StringSelectMenuInteract
     if (!session) {
       await interaction.reply({
         content: '❌ No active session found!',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -146,7 +149,7 @@ export async function handleBreakSelection(interaction: StringSelectMenuInteract
     if (!interaction.replied && !interaction.deferred) {
       await interaction.reply({
         content: '❌ An error occurred while starting your break.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       }).catch(() => undefined);
     }
   }

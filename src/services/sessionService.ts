@@ -800,7 +800,8 @@ export function scheduleBreakEnd(
   guildId: string,
   userId: string,
   userName: string,
-  breakDuration: number
+  breakDuration: number,
+  startedAt?: string
 ): void {
   const breakKey = `${guildId}-${userId}`;
 
@@ -816,6 +817,12 @@ export function scheduleBreakEnd(
   }
 
   const timers: { reminder?: NodeJS.Timeout; timeout?: NodeJS.Timeout } = {};
+  const elapsedMs = startedAt ? Math.max(0, Date.now() - new Date(startedAt).getTime()) : 0;
+  const reminderDelay = Math.max(1000, breakDuration * 60 * 1000 - elapsedMs);
+  const timeoutDelay = Math.max(
+    reminderDelay + 5 * 60 * 1000,
+    (breakDuration + 5) * 60 * 1000 - elapsedMs
+  );
 
   // Ping when break ends
   timers.reminder = setTimeout(async () => {
@@ -846,7 +853,7 @@ export function scheduleBreakEnd(
     } catch (error) {
       console.error('Error in break reminder:', error);
     }
-  }, breakDuration * 60 * 1000);
+  }, reminderDelay);
 
   // Timeout 5 minutes after break ends
   timers.timeout = setTimeout(async () => {
@@ -880,7 +887,7 @@ export function scheduleBreakEnd(
     } catch (error) {
       console.error('Error in break timeout:', error);
     }
-  }, (breakDuration + 5) * 60 * 1000);
+  }, timeoutDelay);
 
   breakTimeouts.set(breakKey, timers);
 }
@@ -907,6 +914,69 @@ export function cancelBreakTimeout(guildId: string, userId: string): void {
 
 export function setCachedClient(client: Client): void {
   cachedClient = client;
+}
+
+async function findRestoreGuildId(client: Client, userId: string): Promise<string | null> {
+  const guilds = Object.entries(loadConfig().guilds);
+  let fallback: string | null = null;
+  for (const [guildId, guildConfig] of guilds) {
+    if (!guildConfig.voiceChannelId) continue;
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild) continue;
+    const member = guild.members.cache.get(userId) ?? await guild.members.fetch(userId).catch(() => null);
+    if (!member) continue;
+    if (fallback === null) fallback = guildId;
+    if (member.voice.channelId === guildConfig.voiceChannelId) return guildId;
+  }
+  return fallback;
+}
+
+/**
+ * Re-arm timers for open sessions/breaks after a restart.
+ */
+export async function restoreSessionTimers(client: Client): Promise<void> {
+  setCachedClient(client);
+  const db = getDb();
+  const now = Date.now();
+  const openBreaks = await dbAll<any>(db, 'SELECT * FROM breaks WHERE end_time IS NULL');
+  const breakUsers = new Set<string>();
+
+  for (const activeBreak of openBreaks) {
+    const userId = activeBreak.user_id as string;
+    breakUsers.add(userId);
+    const guildId = await findRestoreGuildId(client, userId);
+    if (!guildId) continue;
+    const userName = activeBreak.user_name || userId;
+    const elapsedMinutes = (now - new Date(activeBreak.start_time).getTime()) / 60_000;
+    if (elapsedMinutes < 0) continue;
+    scheduleBreakEnd(
+      client,
+      guildId,
+      userId,
+      userName,
+      activeBreak.break_duration_minutes,
+      activeBreak.start_time
+    );
+  }
+
+  const openSessions = await dbAll<any>(db, 'SELECT * FROM sessions WHERE leave_time IS NULL');
+  for (const session of openSessions) {
+    const userId = session.user_id as string;
+    if (breakUsers.has(userId)) continue;
+    const guildId = await findRestoreGuildId(client, userId);
+    if (!guildId) continue;
+    const userName = session.user_name || userId;
+    await schedule2HourBreakReminder(client, guildId, userId, db);
+
+    const guild = client.guilds.cache.get(guildId);
+    const member = guild?.members.cache.get(userId) ?? await guild?.members.fetch(userId).catch(() => null);
+    const guildConfig = loadConfig().guilds[guildId];
+    if (!member || member.voice.channelId !== guildConfig?.voiceChannelId) {
+      scheduleSessionTimeout(client, guildId, userId, userName);
+    }
+  }
+
+  console.log(`🔄 Restored timers for ${openBreaks.length} break(s) and ${openSessions.length} open session(s)`);
 }
 
 /**

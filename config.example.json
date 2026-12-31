@@ -8,6 +8,8 @@
     "enabled": true,
     "model": "nvidia/nemotron-3.5-super-vl:free",
     "decisionModel": "perplexity/pplx-decider-v1.3:free",
+    "fallbackModel": "particle-ai/particle-1:free",
+    "decisionFallbackModel": "langchain/raven-1:free",
     "historyLimit": 10,
     "followUpMessages": 10,
     "reasoning": "medium"

@@ -10,10 +10,12 @@ import {
   SlashCommandBuilder,
   TextInputBuilder,
   TextInputStyle,
+  MessageFlags,
 } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
 import { extractNotionDatabaseId, getNotionDatabaseSchema, getNotionToken } from '../services/notionService';
+import { buildTextInput } from '../utils/discordComponents';
 import { FEATURE_FLAGS, getUserFeatureFlags, setFeatureEnabled, type FeatureFlagName } from '../utils/featureFlags';
 import { loadConfig, saveConfig } from '../utils/config';
 import { isValidTimeZone, normalizeHHMM } from '../utils/timezone';
@@ -26,7 +28,7 @@ export const data = new SlashCommandBuilder()
 
 const textField = (id: string, label: string, required = false, value?: string) =>
   new ActionRowBuilder<TextInputBuilder>().addComponents(
-    new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(TextInputStyle.Short).setRequired(required).setValue(value ?? '')
+    buildTextInput({ id, label, required, value, style: TextInputStyle.Short })
   );
 
 async function getUserSettings(userId: string) {
@@ -209,7 +211,7 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
     modal.setCustomId('settings_notion_disconnect_modal').setTitle('Disconnect Notion Database');
     modal.addComponents(textField('label', 'Label to disconnect', false, 'default'));
   } else {
-    await interaction.reply({ content: 'Unknown settings action.', ephemeral: true });
+    await interaction.reply({ content: 'Unknown settings action.', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.showModal(modal);
@@ -224,7 +226,7 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
   if (interaction.customId === 'settings_timezone_modal') {
     const timezone = field('timezone');
     if (!isValidTimeZone(timezone)) {
-      await interaction.reply({ content: '❌ Invalid IANA timezone.', ephemeral: true });
+      await interaction.reply({ content: '❌ Invalid IANA timezone.', flags: MessageFlags.Ephemeral });
       return;
     }
     await dbRun(
@@ -233,13 +235,13 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
        ON CONFLICT(user_id) DO UPDATE SET guild_id = excluded.guild_id, timezone = excluded.timezone, updated_at = datetime('now')`,
       [userId, guildId, timezone]
     );
-    await interaction.reply({ content: `✅ Timezone set to **${timezone}**.`, ephemeral: true });
+    await interaction.reply({ content: `✅ Timezone set to **${timezone}**.`, flags: MessageFlags.Ephemeral });
     return;
   }
   if (interaction.customId === 'settings_channel_modal') {
     const channelId = await resolveChannelByName(interaction, field('channel_name'));
     if (!channelId) {
-      await interaction.reply({ content: '❌ Channel or thread not found. Use its name or ID.', ephemeral: true });
+      await interaction.reply({ content: '❌ Channel or thread not found. Use its name or ID.', flags: MessageFlags.Ephemeral });
       return;
     }
     await dbRun(
@@ -249,13 +251,13 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
        ON CONFLICT(user_id) DO UPDATE SET personal_channel_id = excluded.personal_channel_id, updated_at = datetime('now')`,
       [userId, guildId, channelId]
     );
-    await interaction.reply({ content: `✅ Reminder channel set to <#${channelId}>.`, ephemeral: true });
+    await interaction.reply({ content: `✅ Reminder channel set to <#${channelId}>.`, flags: MessageFlags.Ephemeral });
     return;
   }
   if (interaction.customId === 'settings_summary_channel_modal') {
     const channelId = await resolveChannelByName(interaction, field('channel_name'));
     if (!channelId) {
-      await interaction.reply({ content: '❌ Channel or thread not found. Use its name or ID.', ephemeral: true });
+      await interaction.reply({ content: '❌ Channel or thread not found. Use its name or ID.', flags: MessageFlags.Ephemeral });
       return;
     }
     await dbRun(
@@ -265,7 +267,7 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
        ON CONFLICT(user_id) DO UPDATE SET daily_summary_channel_id = excluded.daily_summary_channel_id, updated_at = datetime('now')`,
       [userId, guildId, channelId]
     );
-    await interaction.reply({ content: `✅ Summary / weekly review channel set to <#${channelId}>.`, ephemeral: true });
+    await interaction.reply({ content: `✅ Summary / weekly review channel set to <#${channelId}>.`, flags: MessageFlags.Ephemeral });
     return;
   }
   if (interaction.customId === 'settings_summary_modal') {
@@ -273,15 +275,19 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     const timeRaw = field('time');
     const time = timeRaw ? normalizeHHMM(timeRaw) : normalizeHHMM(current?.daily_summary_time);
     if (!time) {
-      await interaction.reply({ content: '❌ Invalid time. Use HH:MM.', ephemeral: true });
+      await interaction.reply({ content: '❌ Invalid time. Use HH:MM.', flags: MessageFlags.Ephemeral });
       return;
     }
     const tzRaw = field('timezone');
     if (tzRaw && !isValidTimeZone(tzRaw)) {
-      await interaction.reply({ content: '❌ Invalid timezone.', ephemeral: true });
+      await interaction.reply({ content: '❌ Invalid timezone.', flags: MessageFlags.Ephemeral });
       return;
     }
     const dmRaw = field('dm').toLowerCase();
+    if (dmRaw && dmRaw !== 'true' && dmRaw !== 'false') {
+      await interaction.reply({ content: '❌ DM delivery must be `true` or `false`.', flags: MessageFlags.Ephemeral });
+      return;
+    }
     const dm = dmRaw === 'true' ? 1 : dmRaw === 'false' ? 0 : Number(current?.dm_summary_enabled) ? 1 : 0;
     await dbRun(
       db,
@@ -294,16 +300,27 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
          updated_at = datetime('now')`,
       [userId, guildId, time, dm, tzRaw || current?.timezone || null]
     );
-    await interaction.reply({ content: `✅ Daily summary set to ${time} (DM: ${dm ? 'yes' : 'no'}).`, ephemeral: true });
+    await interaction.reply({ content: `✅ Daily summary set to ${time} (DM: ${dm ? 'yes' : 'no'}).`, flags: MessageFlags.Ephemeral });
     return;
   }
   if (interaction.customId === 'settings_productivity_modal') {
     const current = await getUserSettings(userId);
-    const mode = field('mode').toLowerCase() === 'stdev' ? 'stdev' : 'percent';
-    const percent = Number(field('percent'));
-    const multiplier = Number(field('stdev_multiplier'));
-    const nextPercent = Number.isFinite(percent) ? percent : Number(current?.productivity_threshold_percent ?? 10);
-    const nextMultiplier = Number.isFinite(multiplier) ? multiplier : Number(current?.productivity_threshold_stdev_multiplier ?? 1);
+    const modeRaw = field('mode').toLowerCase();
+    if (modeRaw !== 'percent' && modeRaw !== 'stdev') {
+      await interaction.reply({ content: '❌ Mode must be `percent` or `stdev`.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const mode = modeRaw;
+    const percentRaw = field('percent');
+    const multiplierRaw = field('stdev_multiplier');
+    const percent = Number(percentRaw);
+    const multiplier = Number(multiplierRaw);
+    if ((percentRaw && (!Number.isFinite(percent) || percent <= 0)) || (multiplierRaw && (!Number.isFinite(multiplier) || multiplier <= 0))) {
+      await interaction.reply({ content: '❌ Threshold values must be positive numbers.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const nextPercent = percentRaw ? percent : Number(current?.productivity_threshold_percent ?? 10);
+    const nextMultiplier = multiplierRaw ? multiplier : Number(current?.productivity_threshold_stdev_multiplier ?? 1);
     await dbRun(
       db,
       `INSERT INTO user_settings (user_id, guild_id, productivity_threshold_mode, productivity_threshold_percent, productivity_threshold_stdev_multiplier, updated_at)
@@ -313,21 +330,21 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
          productivity_threshold_stdev_multiplier = excluded.productivity_threshold_stdev_multiplier, updated_at = datetime('now')`,
       [userId, guildId, mode, nextPercent, nextMultiplier]
     );
-    await interaction.reply({ content: `✅ Productivity threshold updated (${mode}, ${nextPercent}%, x${nextMultiplier}).`, ephemeral: true });
+    await interaction.reply({ content: `✅ Productivity threshold updated (${mode}, ${nextPercent}%, x${nextMultiplier}).`, flags: MessageFlags.Ephemeral });
     return;
   }
   if (interaction.customId === 'settings_notion_connect_modal') {
     if (!guildId) {
-      await interaction.reply({ content: '❌ Server-only.', ephemeral: true });
+      await interaction.reply({ content: '❌ Server-only.', flags: MessageFlags.Ephemeral });
       return;
     }
     if (!getNotionToken()) {
-      await interaction.reply({ content: '❌ `NOTION_API_TOKEN` is not set in .env.', ephemeral: true });
+      await interaction.reply({ content: '❌ `NOTION_API_TOKEN` is not set in .env.', flags: MessageFlags.Ephemeral });
       return;
     }
     const databaseId = extractNotionDatabaseId(field('database_id'));
     if (!databaseId) {
-      await interaction.reply({ content: '❌ Invalid Notion database ID or URL.', ephemeral: true });
+      await interaction.reply({ content: '❌ Invalid Notion database ID or URL.', flags: MessageFlags.Ephemeral });
       return;
     }
     const label = field('label') || 'default';
@@ -345,15 +362,15 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
         titleProperty: schema.titleProperty,
       };
       saveConfig(config);
-      await interaction.reply({ content: `✅ Connected Notion database "${label}".`, ephemeral: true });
+      await interaction.reply({ content: `✅ Connected Notion database "${label}".`, flags: MessageFlags.Ephemeral });
     } catch (error: any) {
-      await interaction.reply({ content: `❌ Could not connect Notion database: ${error.message}`, ephemeral: true });
+      await interaction.reply({ content: `❌ Could not connect Notion database: ${error.message}`, flags: MessageFlags.Ephemeral });
     }
     return;
   }
   if (interaction.customId === 'settings_notion_disconnect_modal') {
     if (!guildId) {
-      await interaction.reply({ content: '❌ Server-only.', ephemeral: true });
+      await interaction.reply({ content: '❌ Server-only.', flags: MessageFlags.Ephemeral });
       return;
     }
     const label = field('label') || 'default';
@@ -361,26 +378,26 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     const connections = config.guilds[guildId]?.notionCalendar;
     const connection = connections?.[label];
     if (!connection || connection.userId !== userId) {
-      await interaction.reply({ content: `❌ No Notion database "${label}" found for you.`, ephemeral: true });
+      await interaction.reply({ content: `❌ No Notion database "${label}" found for you.`, flags: MessageFlags.Ephemeral });
       return;
     }
     delete connections![label];
     if (Object.keys(connections!).length === 0) delete config.guilds[guildId].notionCalendar;
     saveConfig(config);
-    await interaction.reply({ content: `✅ Disconnected Notion database "${label}".`, ephemeral: true });
+    await interaction.reply({ content: `✅ Disconnected Notion database "${label}".`, flags: MessageFlags.Ephemeral });
   }
 }
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   try {
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     await interaction.editReply(await buildSettingsPage(interaction, interaction.user.id, 0));
   } catch (error) {
     console.error('Error in /settings command:', error);
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: '❌ An error occurred while loading settings.' }).catch(() => undefined);
     } else {
-      await interaction.reply({ content: '❌ An error occurred while loading settings.', ephemeral: true }).catch(() => undefined);
+      await interaction.reply({ content: '❌ An error occurred while loading settings.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   }
 }
