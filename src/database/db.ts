@@ -39,6 +39,7 @@ function createTables(): void {
         completion_image_url TEXT,
         completion_note TEXT,
         log_message_id TEXT,
+        timeout_reviewed BOOLEAN DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     `);
@@ -106,6 +107,7 @@ function createTables(): void {
         timezone TEXT DEFAULT 'UTC',
         last_summary_date TEXT,
         dm_summary_enabled BOOLEAN DEFAULT 0,
+        break_reminder_enabled BOOLEAN DEFAULT 1,
         last_productivity_review_date TEXT,
         productivity_threshold_mode TEXT DEFAULT 'percent',
         productivity_threshold_percent REAL DEFAULT 10,
@@ -313,6 +315,7 @@ function createTables(): void {
         }
         const addColumns: Array<[string, string]> = [
           ['last_productivity_review_date', 'TEXT'],
+          ['break_reminder_enabled', 'BOOLEAN DEFAULT 1'],
           ['productivity_threshold_mode', "TEXT DEFAULT 'percent'"],
           ['productivity_threshold_percent', 'REAL DEFAULT 10'],
           ['productivity_threshold_stdev_multiplier', 'REAL DEFAULT 1'],
@@ -335,6 +338,13 @@ function createTables(): void {
           db.run("ALTER TABLE sessions ADD COLUMN completion_note TEXT", (err) => {
             if (err) console.error('Error adding completion_note column to sessions:', err);
             else console.log('Added completion_note column to sessions');
+          });
+        }
+        const hasTimeoutReviewed = columns.some(col => col.name === 'timeout_reviewed');
+        if (!hasTimeoutReviewed) {
+          db.run("ALTER TABLE sessions ADD COLUMN timeout_reviewed BOOLEAN DEFAULT 0", (err) => {
+            if (err) console.error('Error adding timeout_reviewed column to sessions:', err);
+            else console.log('Added timeout_reviewed column to sessions');
           });
         }
       }

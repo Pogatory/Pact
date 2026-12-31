@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 3.9.0
+**Version:** 3.10.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -33,9 +33,17 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🗄️ **Database Logging**: SQLite database for sessions, breaks, reminders, calendar changes, habits, and settings
 - 🤖 **AI Chatbot**: Ping the bot in any channel or thread and it replies using recent chat context and image attachments via OpenRouter; tools cover notes, productivity insights, daily summaries, progress, habits, accountability status, calendar tasks, and clearing focus session data
 - 🔐 **Admin Tools**: Server setup, calendar/Notion management, graceful shutdown, and centralized error logging
+- ☕ **Hourly Break Reminder**: Reminds you after 1 hour of focus (reset by breaks), configurable on/off from `/settings`
+- ⏪ **Timed-Out Session Review**: Starting a new session after a timeout asks whether to mark the old one finished, unfinished, or continue it
 - 🧱 **Reliability**: WAL-mode SQLite with extra indexes and clean shutdown checkpoints, scheduler overlap guards, timer restoration for open sessions/breaks after restarts, and component-limit validation for Discord modals
 
 > **Removed features:** The token/gacha system and daily `/habits submit` tracker were removed; the custom habit tracker is the active habit system. Their code is preserved in [`archive/`](archive/README.md) for future reuse.
+
+## What's New in 3.10.0
+
+- Hourly break reminder (default 1 hour) replaces the old 2-hour reminder; fixed overdue/stale-break scheduling, honors the per-user toggle, and refreshes when toggled from `/settings`.
+- `/settings` page 1 now shows and toggles the break reminder on/off.
+- Starting a session after a previous timeout prompts with **Finished / Unfinished / Continue** buttons so the timed-out session can be resolved instead of silently remaining a timeout.
 
 ## What's New in 3.9.0
 
@@ -155,7 +163,7 @@ The habit tracker is a per-user feature flag (`habitTrackingEnabled`), disabled 
 1. **Join Voice Channel** - Bot logs session start in the log channel with buttons: Finished ✅ | Break ☕ | Stop ⏹️
 2. **Task Linking** - Auto-links the current, upcoming (within 15 minutes), or most recent unfinished task from Notion (if connected) or Google Calendar
 3. **Break Timer** - Flowmodoro breaks (20% or 60% of focus time, or custom) with return tracking
-4. **Timeout** - Leaving the focus channel without finishing triggers a warning, then a timeout after 5 more minutes
+4. **Timeout** - Leaving the focus channel without finishing triggers a warning, then a timeout after 5 more minutes. Starting a new session after a timeout asks whether to mark the previous session finished, unfinished, or continue it
 5. **Completion** - Finish/stop via buttons or `/session finish|stop`; optional proof can be uploaded
 
 Sessions shorter than **10 minutes** or longer than **5 hours** are deleted and excluded from stats (configurable via `sessionPolicy`).

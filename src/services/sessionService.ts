@@ -1,10 +1,12 @@
 import {
+  ButtonInteraction,
   Client,
   TextChannel,
   EmbedBuilder,
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  MessageFlags,
 } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbGet, dbAll, dbRun } from '../database/helpers';
@@ -28,7 +30,8 @@ type CompletionType = 'finished' | 'stopped' | 'break' | 'timeout';
 const sessionTimeouts = new Map<string, { ping?: NodeJS.Timeout; final?: NodeJS.Timeout }>();
 const sessionMessages = new Map<string, string>(); // userId -> messageId
 const breakTimeouts = new Map<string, { reminder?: NodeJS.Timeout; timeout?: NodeJS.Timeout }>();
-const twoHourBreakReminders = new Map<string, NodeJS.Timeout>();
+const breakReminders = new Map<string, NodeJS.Timeout>();
+const BREAK_REMINDER_MINUTES = 60;
 const allTasksNotified = new Set<string>(); // `${userId}:${dateKey}` -> congrats already sent
 let cachedClient: Client | null = null;
 
@@ -161,8 +164,6 @@ export async function logSessionStart(
     sessionMessages.set(userId, message.id);
     await dbRun(db, 'UPDATE sessions SET log_message_id = ? WHERE id = ?', [message.id, sessionId]);
 
-    schedule2HourBreakReminder(client, guildId, userId, db);
-
     console.log(`📋 Logged session start for ${userName} (ID: ${sessionId})`);
   } catch (error) {
     console.error('Error logging session start:', error);
@@ -170,25 +171,45 @@ export async function logSessionStart(
 }
 
 /**
- * Schedule a reminder for 2 hours since last break
+ * Whether the hourly break reminder is enabled for a user (default on).
  */
-async function schedule2HourBreakReminder(
+async function isBreakReminderEnabled(userId: string): Promise<boolean> {
+  const row = await dbGet<{ break_reminder_enabled?: number }>(
+    getDb(),
+    'SELECT break_reminder_enabled FROM user_settings WHERE user_id = ?',
+    [userId]
+  );
+  return row?.break_reminder_enabled === undefined || Number(row.break_reminder_enabled) !== 0;
+}
+
+export function cancelBreakReminder(userId: string): void {
+  if (breakReminders.has(userId)) {
+    clearTimeout(breakReminders.get(userId)!);
+    breakReminders.delete(userId);
+  }
+}
+
+export async function refreshBreakReminder(
+  client: Client,
+  guildId: string,
+  userId: string
+): Promise<void> {
+  await scheduleBreakReminder(client, guildId, userId, getDb());
+}
+
+/**
+ * Schedule an hourly (default) reminder since the last break or session start.
+ */
+async function scheduleBreakReminder(
   client: Client,
   guildId: string,
   userId: string,
   db: any
 ): Promise<void> {
   try {
-    if (twoHourBreakReminders.has(userId)) {
-      clearTimeout(twoHourBreakReminders.get(userId)!);
-      twoHourBreakReminders.delete(userId);
-    }
+    cancelBreakReminder(userId);
 
-    const lastBreak = await dbGet<{ end_time?: string }>(
-      db,
-      'SELECT end_time FROM breaks WHERE user_id = ? AND end_time IS NOT NULL ORDER BY end_time DESC LIMIT 1',
-      [userId]
-    );
+    if (!(await isBreakReminderEnabled(userId))) return;
 
     const session = await dbGet<{ join_time?: string }>(
       db,
@@ -196,16 +217,29 @@ async function schedule2HourBreakReminder(
       [userId]
     );
 
-    if (!session) return;
+    if (!session?.join_time) return;
 
-    const referenceTime = lastBreak?.end_time ? new Date(lastBreak.end_time) : new Date(session.join_time!);
-    const twoHoursLater = new Date(referenceTime.getTime() + 2 * 60 * 60 * 1000);
-    const timeUntilReminder = twoHoursLater.getTime() - Date.now();
+    const lastBreak = await dbGet<{ end_time?: string }>(
+      db,
+      'SELECT end_time FROM breaks WHERE user_id = ? AND end_time IS NOT NULL ORDER BY end_time DESC LIMIT 1',
+      [userId]
+    );
 
-    if (timeUntilReminder <= 0) return;
+    const sessionStart = new Date(session.join_time);
+    const lastBreakTime = lastBreak?.end_time ? new Date(lastBreak.end_time) : null;
+    // Only a break during this session resets the timer; stale breaks from
+    // before the session must not make the reminder overdue/never fire.
+    const referenceTime = lastBreakTime && lastBreakTime > sessionStart ? lastBreakTime : sessionStart;
+    const reminderAt = referenceTime.getTime() + BREAK_REMINDER_MINUTES * 60 * 1000;
+    const rawDelay = reminderAt - Date.now();
+    // If the session already ran past the interval (e.g. restored after restart),
+    // send the reminder shortly instead of silently dropping it.
+    const delay = rawDelay > 0 ? rawDelay : 10_000;
 
     const timeout = setTimeout(async () => {
       try {
+        if (!(await isBreakReminderEnabled(userId))) return;
+
         const stillActive = await dbGet<any>(
           db,
           'SELECT * FROM sessions WHERE user_id = ? AND leave_time IS NULL',
@@ -224,27 +258,31 @@ async function schedule2HourBreakReminder(
           client,
           guildId,
           userId,
-          `☕ <@${userId}> You've been focusing for 2 hours! Consider taking a break to maintain your productivity. 🌟`
+          `☕ <@${userId}> You've been focusing for an hour! Consider taking a break to maintain your productivity. 🌟`
         );
 
-        twoHourBreakReminders.delete(userId);
+        breakReminders.delete(userId);
       } catch (error) {
-        console.error('Error in 2-hour break reminder:', error);
+        console.error('Error in hourly break reminder:', error);
       }
-    }, timeUntilReminder);
+    }, delay);
 
-    twoHourBreakReminders.set(userId, timeout);
-    console.log(`⏰ Scheduled 2-hour break reminder for user ${userId} in ${Math.floor(timeUntilReminder / 1000 / 60)} minutes`);
+    breakReminders.set(userId, timeout);
+    console.log(`⏰ Scheduled hourly break reminder for user ${userId} in ${Math.max(0, Math.floor(delay / 1000 / 60))} minutes`);
   } catch (error) {
-    console.error('Error scheduling 2-hour break reminder:', error);
+    console.error('Error scheduling hourly break reminder:', error);
   }
 }
 
-async function sendSessionReminder(
+type SessionPayload =
+  | string
+  | { content?: string; embeds?: EmbedBuilder[]; components?: ActionRowBuilder<ButtonBuilder>[] };
+
+async function sendSessionPayload(
   client: Client,
   guildId: string,
   userId: string,
-  message: string
+  payload: SessionPayload
 ): Promise<boolean> {
   try {
     const userSettings = await dbGet<any>(
@@ -255,7 +293,7 @@ async function sendSessionReminder(
     if (Number(userSettings?.dm_summary_enabled)) {
       try {
         const user = await client.users.fetch(userId);
-        await user.send(message);
+        await user.send(payload as any);
         return true;
       } catch (dmError) {
         console.warn(`Failed to DM session reminder to ${userId}:`, dmError);
@@ -265,7 +303,7 @@ async function sendSessionReminder(
     if (channelId) {
       const channel = await getTextChannel(client, guildId, channelId);
       if (channel) {
-        await channel.send(message);
+        await channel.send(payload as any);
         return true;
       }
     }
@@ -273,11 +311,156 @@ async function sendSessionReminder(
     if (!logChannelId) return false;
     const logChannel = await getTextChannel(client, guildId, logChannelId);
     if (!logChannel) return false;
-    await logChannel.send(message);
+    await logChannel.send(payload as any);
     return true;
   } catch (error) {
     console.error('Error sending session reminder:', error);
     return false;
+  }
+}
+
+async function sendSessionReminder(
+  client: Client,
+  guildId: string,
+  userId: string,
+  message: string
+): Promise<boolean> {
+  return sendSessionPayload(client, guildId, userId, message);
+}
+
+/**
+ * Ask the user how to resolve their immediately previous timed-out session.
+ */
+export async function promptPreviousTimeoutReview(
+  client: Client,
+  guildId: string,
+  userId: string,
+  newSessionId: number
+): Promise<void> {
+  try {
+    const db = getDb();
+    const previous = await dbGet<any>(
+      db,
+      `SELECT * FROM sessions
+       WHERE user_id = ? AND id <> ? AND leave_time IS NOT NULL
+       ORDER BY join_time DESC LIMIT 1`,
+      [userId, newSessionId]
+    );
+    if (!previous || previous.completion_type !== 'timeout' || Number(previous.timeout_reviewed)) return;
+
+    const timezone = await getUserTimeZone(userId, guildId);
+    const embed = new EmbedBuilder()
+      .setColor(0xfaa61a)
+      .setTitle('⏪ Previous session timed out')
+      .setDescription('Your previous focus session timed out. How should it be marked?')
+      .addFields(
+        {
+          name: 'Session',
+          value: `#${previous.id}${previous.task_name ? ` • ${previous.task_name}` : ''}`,
+          inline: true,
+        },
+        {
+          name: 'Started',
+          value: formatTimeInTimeZone(new Date(previous.join_time), timezone),
+          inline: true,
+        },
+        { name: 'Recorded duration', value: `${previous.duration_minutes ?? 0} min`, inline: true }
+      )
+      .setTimestamp();
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`timeout_review:finished:${previous.id}:${newSessionId}`)
+        .setLabel('Finished')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`timeout_review:unfinished:${previous.id}:${newSessionId}`)
+        .setLabel('Unfinished')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`timeout_review:continue:${previous.id}:${newSessionId}`)
+        .setLabel('Continue')
+        .setStyle(ButtonStyle.Primary)
+    );
+
+    const sent = await sendSessionPayload(client, guildId, userId, {
+      content: `<@${userId}>`,
+      embeds: [embed],
+      components: [row],
+    });
+    if (sent) {
+      await dbRun(db, 'UPDATE sessions SET timeout_reviewed = 1 WHERE id = ?', [previous.id]);
+    }
+  } catch (error) {
+    console.error('Error prompting previous timeout review:', error);
+  }
+}
+
+export async function handleTimeoutReviewButton(interaction: ButtonInteraction): Promise<void> {
+  try {
+    const [, action, oldRaw, newRaw] = interaction.customId.split(':');
+    const oldId = parseInt(oldRaw, 10);
+    const newId = parseInt(newRaw, 10);
+    const userId = interaction.user.id;
+    const db = getDb();
+    const previous = await dbGet<any>(db, 'SELECT * FROM sessions WHERE id = ?', [oldId]);
+    if (!previous || previous.user_id !== userId) {
+      await interaction.reply({ content: '❌ Session not found.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+
+    let reply: string;
+    if (action === 'finished') {
+      await dbRun(
+        db,
+        `UPDATE sessions SET completion_type = 'finished', completed = 1, timeout_reviewed = 1 WHERE id = ?`,
+        [oldId]
+      );
+      reply = '✅ Previous session marked as finished.';
+    } else if (action === 'unfinished') {
+      await dbRun(
+        db,
+        `UPDATE sessions SET completion_type = 'stopped', completed = 0, timeout_reviewed = 1 WHERE id = ?`,
+        [oldId]
+      );
+      reply = '⏹️ Previous session marked as unfinished.';
+    } else if (action === 'continue') {
+      const current = Number.isFinite(newId)
+        ? await dbGet<any>(db, 'SELECT * FROM sessions WHERE id = ? AND user_id = ?', [newId, userId])
+        : null;
+      if (current && !current.leave_time) {
+        await dbRun(
+          db,
+          `UPDATE sessions
+           SET task_id = COALESCE(task_id, ?),
+               task_name = COALESCE(task_name, ?),
+               task_start_time = COALESCE(task_start_time, ?)
+           WHERE id = ?`,
+          [previous.task_id || null, previous.task_name || null, previous.task_start_time || null, newId]
+        );
+        await dbRun(db, 'DELETE FROM sessions WHERE id = ?', [oldId]);
+        reply = '▶️ Continuing your previous session in the current focus session.';
+      } else {
+        await dbRun(
+          db,
+          `UPDATE sessions
+           SET join_time = ?, leave_time = NULL, duration_minutes = NULL,
+               completed = 0, completion_type = NULL, timeout_reviewed = 1
+           WHERE id = ?`,
+          [new Date().toISOString(), oldId]
+        );
+        reply = '▶️ Previous session resumed.';
+      }
+    } else {
+      await interaction.reply({ content: '❌ Unknown timeout review action.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+
+    await interaction.update({ content: reply, embeds: [], components: [] });
+  } catch (error) {
+    console.error('Error handling timeout review button:', error);
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({ content: '❌ Failed to update the previous session.', flags: MessageFlags.Ephemeral }).catch(() => undefined);
+    }
   }
 }
 
@@ -485,6 +668,10 @@ export async function completeSession(
         session.id,
       ]
     );
+
+    if (completionType === 'timeout') {
+      await dbRun(db, 'UPDATE sessions SET timeout_reviewed = 0 WHERE id = ?', [session.id]);
+    }
 
     const discardNote = await discardIfInvalid(session.id, duration);
 
@@ -811,9 +998,9 @@ export function scheduleBreakEnd(
     if (timers.timeout) clearTimeout(timers.timeout);
   }
 
-  if (twoHourBreakReminders.has(userId)) {
-    clearTimeout(twoHourBreakReminders.get(userId)!);
-    twoHourBreakReminders.delete(userId);
+  if (breakReminders.has(userId)) {
+    clearTimeout(breakReminders.get(userId)!);
+    breakReminders.delete(userId);
   }
 
   const timers: { reminder?: NodeJS.Timeout; timeout?: NodeJS.Timeout } = {};
@@ -906,8 +1093,8 @@ export function cancelBreakTimeout(guildId: string, userId: string): void {
 
   const db = getDb();
   if (cachedClient) {
-    schedule2HourBreakReminder(cachedClient, guildId, userId, db).catch(err => {
-      console.error('Error rescheduling 2-hour break reminder:', err);
+    scheduleBreakReminder(cachedClient, guildId, userId, db).catch(err => {
+      console.error('Error rescheduling hourly break reminder:', err);
     });
   }
 }
@@ -966,7 +1153,7 @@ export async function restoreSessionTimers(client: Client): Promise<void> {
     const guildId = await findRestoreGuildId(client, userId);
     if (!guildId) continue;
     const userName = session.user_name || userId;
-    await schedule2HourBreakReminder(client, guildId, userId, db);
+    await scheduleBreakReminder(client, guildId, userId, db);
 
     const guild = client.guilds.cache.get(guildId);
     const member = guild?.members.cache.get(userId) ?? await guild?.members.fetch(userId).catch(() => null);

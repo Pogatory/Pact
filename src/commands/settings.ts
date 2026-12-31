@@ -15,6 +15,7 @@ import {
 import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
 import { extractNotionDatabaseId, getNotionDatabaseSchema, getNotionToken } from '../services/notionService';
+import { cancelBreakReminder, refreshBreakReminder } from '../services/sessionService';
 import { buildTextInput } from '../utils/discordComponents';
 import { FEATURE_FLAGS, getUserFeatureFlags, setFeatureEnabled, type FeatureFlagName } from '../utils/featureFlags';
 import { loadConfig, saveConfig } from '../utils/config';
@@ -70,6 +71,9 @@ export async function buildSettingsPage(
     const reminderChannelId = settings?.personal_channel_id;
     const summaryChannelId = settings?.daily_summary_channel_id;
     const dmEnabled = Boolean(Number(settings?.dm_summary_enabled));
+    const breakReminderEnabled = settings?.break_reminder_enabled === undefined
+      ? true
+      : Boolean(Number(settings.break_reminder_enabled));
     embed = new EmbedBuilder()
       .setColor(0x5865f2)
       .setTitle('⚙️ Personal Settings')
@@ -91,6 +95,11 @@ export async function buildSettingsPage(
             `Percent: ${settings?.productivity_threshold_percent ?? 10}%`,
             `Stdev multiplier: ${settings?.productivity_threshold_stdev_multiplier ?? 1}`,
           ].join('\n'),
+        },
+        {
+          name: 'Break reminder',
+          value: `${breakReminderEnabled ? 'On' : 'Off'} — 1-hour focus reminder, reset by breaks`,
+          inline: false,
         }
       )
       .setFooter({ text: `Page 1 / ${PAGE_COUNT} • /settings` });
@@ -129,6 +138,9 @@ export async function buildSettingsPage(
     ),
   ];
   if (safePage === 0) {
+    const breakReminderEnabled = settings?.break_reminder_enabled === undefined
+      ? true
+      : Boolean(Number(settings.break_reminder_enabled));
     rows.push(
       new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId('settings_edit_timezone').setLabel('Timezone').setStyle(ButtonStyle.Primary),
@@ -136,6 +148,12 @@ export async function buildSettingsPage(
         new ButtonBuilder().setCustomId('settings_edit_summary_channel').setLabel('Summary Channel').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('settings_edit_summary').setLabel('Summary').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('settings_edit_productivity').setLabel('Productivity').setStyle(ButtonStyle.Primary)
+      ),
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder()
+          .setCustomId('settings_toggle_break_reminder')
+          .setLabel(`Break Reminder: ${breakReminderEnabled ? 'On' : 'Off'}`)
+          .setStyle(breakReminderEnabled ? ButtonStyle.Success : ButtonStyle.Secondary)
       )
     );
   } else if (safePage === 1) {
@@ -172,6 +190,30 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
     const flags = await getUserFeatureFlags(userId);
     await setFeatureEnabled(userId, feature, !flags[feature]);
     await interaction.update(await buildSettingsPage(interaction, userId, 1));
+    return;
+  }
+  if (interaction.customId === 'settings_toggle_break_reminder') {
+    const current = await getUserSettings(userId);
+    const currentlyEnabled = current?.break_reminder_enabled === undefined
+      ? true
+      : Boolean(Number(current.break_reminder_enabled));
+    const nextEnabled = !currentlyEnabled;
+    await dbRun(
+      getDb(),
+      `INSERT INTO user_settings (user_id, guild_id, break_reminder_enabled, updated_at)
+       VALUES (?, ?, ?, datetime('now'))
+       ON CONFLICT(user_id) DO UPDATE SET
+         guild_id = excluded.guild_id,
+         break_reminder_enabled = excluded.break_reminder_enabled,
+         updated_at = datetime('now')`,
+      [userId, interaction.guildId ?? 'dm', nextEnabled ? 1 : 0]
+    );
+    if (nextEnabled && interaction.guildId) {
+      await refreshBreakReminder(interaction.client, interaction.guildId, userId);
+    } else if (!nextEnabled) {
+      cancelBreakReminder(userId);
+    }
+    await interaction.update(await buildSettingsPage(interaction, userId, 0));
     return;
   }
   const settings = await getUserSettings(userId);

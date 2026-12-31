@@ -5,7 +5,15 @@ import {
   logBreakEnd,
   getActiveSession,
 } from '../database/queries';
-import { logSessionStart, scheduleSessionTimeout, cancelSessionTimeout, cancelBreakTimeout, clearBreakStatus } from '../services/sessionService';
+import {
+  logSessionStart,
+  scheduleSessionTimeout,
+  cancelSessionTimeout,
+  cancelBreakTimeout,
+  clearBreakStatus,
+  promptPreviousTimeoutReview,
+  refreshBreakReminder,
+} from '../services/sessionService';
 import { findTaskForNewSession } from '../utils/taskUtils';
 import { loadConfig } from '../utils/config';
 import { getDb } from '../database/db';
@@ -42,6 +50,8 @@ async function handleJoinedFocusChannel(
     }
 
     await logSessionStart(client, guildId, userId, userName, sessionId);
+    await refreshBreakReminder(client, guildId, userId);
+    await promptPreviousTimeoutReview(client, guildId, userId, sessionId);
   }
 
   // Check if they're returning from a break

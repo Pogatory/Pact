@@ -9,7 +9,7 @@ import {
   MessageFlags,
 } from 'discord.js';
 import { handleBreakSelection, startBreak } from '../services/breakService';
-import { completeSession, cancelSessionTimeout } from '../services/sessionService';
+import { completeSession, cancelSessionTimeout, handleTimeoutReviewButton } from '../services/sessionService';
 import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
 import { handleStatsPageButton } from '../commands/stats';
@@ -82,7 +82,9 @@ export async function execute(interaction: Interaction): Promise<void> {
       await handleNotesModal(interaction);
     }
   } else if (interaction.isButton()) {
-    if (interaction.customId.startsWith('session_')) {
+    if (interaction.customId.startsWith('timeout_review:')) {
+      await handleTimeoutReviewButton(interaction);
+    } else if (interaction.customId.startsWith('session_')) {
       await handleSessionButton(interaction);
     } else if (interaction.customId.startsWith('status_')) {
       await handleStatusPageButton(interaction);
