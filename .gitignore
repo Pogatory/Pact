@@ -31,3 +31,6 @@ build/
 .next/
 .cache/
 *.tsbuildinfo
+
+# Session handoff note (local only)
+HANDOFF.md
