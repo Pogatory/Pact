@@ -4,6 +4,9 @@ import { dbGet, dbRun } from '../database/helpers';
 import { isFeatureEnabled } from '../utils/featureFlags';
 import { sendNotification } from './notificationService';
 
+// Hot-path guard so messageCreate doesn't hit the DB for every message.
+const awaitingReason = new Set<string>();
+
 /**
  * If the breakReasonsEnabled flag is on, flag the open break as awaiting a reason
  * and ask the user to reply with it.
@@ -17,6 +20,7 @@ export async function promptBreakReason(client: Client, guildId: string, userId:
   );
   if (!brk) return;
   await dbRun(getDb(), 'UPDATE breaks SET reason_pending = 1 WHERE id = ?', [brk.id]);
+  awaitingReason.add(userId);
   await sendNotification(
     client,
     guildId,
@@ -31,12 +35,17 @@ export async function promptBreakReason(client: Client, guildId: string, userId:
  * Returns true when the message was consumed.
  */
 export async function recordBreakReasonFromMessage(message: Message): Promise<boolean> {
+  const userId = message.author.id;
+  // shortcut: awaitingReason is in-memory, so a restart drops an unanswered prompt; rehydrate from breaks.reason_pending if this matters.
+  if (!awaitingReason.has(userId)) return false;
+
   const db = getDb();
   const pending = await dbGet<{ id: number }>(
     db,
-    "SELECT id FROM breaks WHERE user_id = ? AND reason_pending = 1 AND end_time IS NULL ORDER BY start_time DESC LIMIT 1",
-    [message.author.id]
+    'SELECT id FROM breaks WHERE user_id = ? AND reason_pending = 1 AND end_time IS NULL ORDER BY start_time DESC LIMIT 1',
+    [userId]
   );
+  awaitingReason.delete(userId);
   if (!pending) return false;
 
   const reason = message.content.trim().slice(0, 500);

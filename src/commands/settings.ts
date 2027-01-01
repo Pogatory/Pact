@@ -216,9 +216,17 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
     const feature = interaction.customId.split(':')[1] as FeatureFlagName;
     const flags = await getUserFeatureFlags(userId);
     const next = !flags[feature];
-    await setFeatureEnabled(userId, feature, next);
     const settings = await getUserSettings(userId);
     const guildId = interaction.guildId ?? settings?.guild_id ?? 'dm';
+    const isPrebuiltHabitFlag = feature === 'heartCoherenceEnabled' || feature === 'environmentHabitEnabled';
+    if (next && isPrebuiltHabitFlag && guildId === 'dm') {
+      await interaction.reply({
+        content: '⚠️ Prebuilt habits are per server. Toggle this flag inside your server so the habit can be created there.',
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    await setFeatureEnabled(userId, feature, next);
     if (guildId !== 'dm') {
       await syncPrebuiltHabitFlag(userId, guildId, feature, next);
     }
@@ -395,6 +403,13 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
          updated_at = datetime('now')`,
       [userId, guildId, time, dm, tzRaw || current?.timezone || null]
     );
+    // Keep the per-feature route in sync so the summary DM toggle and Notification Delivery agree.
+    const summaryChannel = current?.daily_summary_channel_id || current?.personal_channel_id || null;
+    if (dm) {
+      await setNotificationRoute(userId, 'daily_summary', 'dm', null);
+    } else if (summaryChannel) {
+      await setNotificationRoute(userId, 'daily_summary', 'channel', summaryChannel);
+    }
     await interaction.reply({ content: `✅ Daily summary set to ${time} (DM: ${dm ? 'yes' : 'no'}).`, flags: MessageFlags.Ephemeral });
     return;
   }

@@ -19,12 +19,7 @@ export interface NotificationRoute {
 
 export type NotificationPayload = string | { content?: string; embeds?: any[]; components?: any[]; files?: any[] };
 
-async function legacyRoute(userId: string, feature: NotificationFeature): Promise<NotificationRoute> {
-  const settings = await dbGet<any>(
-    getDb(),
-    'SELECT personal_channel_id, daily_summary_channel_id, dm_summary_enabled FROM user_settings WHERE user_id = ?',
-    [userId]
-  );
+function legacyRouteFromSettings(feature: NotificationFeature, settings: any): NotificationRoute {
   const dmEnabled = Boolean(Number(settings?.dm_summary_enabled));
   if (dmEnabled) return { mode: 'dm', channelId: null };
   const channelId =
@@ -32,6 +27,15 @@ async function legacyRoute(userId: string, feature: NotificationFeature): Promis
       ? settings?.daily_summary_channel_id || settings?.personal_channel_id || null
       : settings?.personal_channel_id || settings?.daily_summary_channel_id || null;
   return { mode: 'channel', channelId };
+}
+
+async function legacyRoute(userId: string, feature: NotificationFeature): Promise<NotificationRoute> {
+  const settings = await dbGet<any>(
+    getDb(),
+    'SELECT personal_channel_id, daily_summary_channel_id, dm_summary_enabled FROM user_settings WHERE user_id = ?',
+    [userId]
+  );
+  return legacyRouteFromSettings(feature, settings);
 }
 
 export async function getNotificationRoute(userId: string, feature: NotificationFeature): Promise<NotificationRoute> {
@@ -65,9 +69,25 @@ export async function setNotificationRoute(
 }
 
 export async function getNotificationRoutes(userId: string): Promise<Record<NotificationFeature, NotificationRoute>> {
+  const [rows, settings] = await Promise.all([
+    dbAll<{ feature: string; mode: string; channel_id?: string | null }>(
+      getDb(),
+      'SELECT feature, mode, channel_id FROM notification_routes WHERE user_id = ?',
+      [userId]
+    ),
+    dbGet<any>(
+      getDb(),
+      'SELECT personal_channel_id, daily_summary_channel_id, dm_summary_enabled FROM user_settings WHERE user_id = ?',
+      [userId]
+    ),
+  ]);
+  const explicit = new Map(rows.map(row => [row.feature, row]));
   const routes = {} as Record<NotificationFeature, NotificationRoute>;
   for (const { key } of NOTIFICATION_FEATURES) {
-    routes[key] = await getNotificationRoute(userId, key);
+    const row = explicit.get(key);
+    routes[key] = row
+      ? { mode: row.mode === 'dm' ? 'dm' : 'channel', channelId: row.channel_id ?? null }
+      : legacyRouteFromSettings(key, settings);
   }
   return routes;
 }

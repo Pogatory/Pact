@@ -96,8 +96,13 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     }
 
     if (sub === 'finish' || sub === 'stop') {
-      await completeSession(interaction.client, guildId, userId, userName, sub === 'finish' ? 'finished' : 'stopped');
-      await interaction.editReply({ content: sub === 'finish' ? '✅ Session marked as completed!' : '⏹️ Session marked as stopped (unfinished).' });
+      const result = await completeSession(interaction.client, guildId, userId, userName, sub === 'finish' ? 'finished' : 'stopped');
+      const duration = result ? ` (${result.durationMinutes}m)` : '';
+      await interaction.editReply({
+        content:
+          (sub === 'finish' ? `✅ Session marked as completed${duration}!` : `⏹️ Session marked as stopped (unfinished)${duration}.`) +
+          (result?.discardedNote ? `\n${result.discardedNote}` : ''),
+      });
       return;
     }
 

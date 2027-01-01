@@ -139,7 +139,7 @@ async function handleSessionButton(interaction: ButtonInteraction): Promise<void
     cancelSessionTimeout(guildId, interaction.user.id);
 
     if (action === 'finish') {
-      await completeSession(
+      const result = await completeSession(
         interaction.client,
         guildId,
         interaction.user.id,
@@ -147,17 +147,21 @@ async function handleSessionButton(interaction: ButtonInteraction): Promise<void
         'finished'
       );
       await interaction.editReply({
-        content: '✅ Session marked as completed! Use `/upload` to add a screenshot if you have one.',
+        content:
+          `✅ Session marked as completed${result ? ` (${result.durationMinutes}m)` : ''}! ` +
+          (interaction.guildId ? 'Use `/upload` to add a screenshot if you have one.' : ''),
       });
     } else if (action === 'stop') {
-      await completeSession(
+      const result = await completeSession(
         interaction.client,
         guildId,
         interaction.user.id,
         getInteractionDisplayName(interaction),
         'stopped'
       );
-      await interaction.editReply({ content: '⏹️ Session marked as stopped (unfinished).' });
+      await interaction.editReply({
+        content: `⏹️ Session marked as stopped (unfinished)${result ? ` (${result.durationMinutes}m)` : ''}.`,
+      });
     } else if (action === 'break') {
       const lastBreak = await dbGet<{ end_time?: string }>(
         db,

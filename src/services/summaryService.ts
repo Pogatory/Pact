@@ -1,4 +1,5 @@
-import { Client, EmbedBuilder, TextChannel, AttachmentBuilder } from 'discord.js';
+import { Client, EmbedBuilder, AttachmentBuilder } from 'discord.js';
+import { sendNotification } from './notificationService';
 import { getDb } from '../database/db';
 import { dbAll, dbRun } from '../database/helpers';
 import { isLateForTaskGroup } from '../utils/lateDetection';
@@ -352,7 +353,6 @@ export async function sendToSummaryPlace(
   payload: SummaryPlacePayload,
   channelContent?: string
 ): Promise<boolean> {
-  const { sendNotification } = require('./notificationService');
   const { sent } = await sendNotification(
     client,
     userSettings.guild_id,

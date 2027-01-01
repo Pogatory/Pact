@@ -40,7 +40,7 @@ function formatDuration(minutes: number): string {
 }
 
 /**
- * Write a finished focus session to the user's separately linked reality calendar.
+ * Write an ended focus session to the user's separately linked reality calendar.
  * No-op unless the realityCalendarEnabled flag is on and a calendar is configured.
  */
 export async function createRealityCalendarEvent(
@@ -48,7 +48,8 @@ export async function createRealityCalendarEvent(
   userId: string,
   session: any,
   endTime: Date,
-  durationMinutes: number
+  durationMinutes: number,
+  completionType: string = 'finished'
 ): Promise<void> {
   if (!(await isFeatureEnabled(userId, 'realityCalendarEnabled'))) return;
   const row = await getRealityCalendar(userId);
@@ -78,6 +79,7 @@ export async function createRealityCalendarEvent(
   const descriptionLines = [
     `Focus duration: ${formatDuration(durationMinutes)}`,
     `Break time: ${formatDuration(breakMinutes)}`,
+    `Completion: ${completionType}`,
     ...(breakLines.length ? ['Breaks:', ...breakLines] : []),
     session.task_name ? `Task: ${session.task_name}` : undefined,
     session.completion_note ? `Note: ${session.completion_note}` : undefined,

@@ -38,7 +38,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 📬 **Per-Feature Notification Delivery**: each notification type (daily summary, break reminders, session notices, calendar notices) can be delivered to a DM or a specific channel/thread
 - 💬 **DM Focus Sessions**: toggleable `/focus` sessions that run entirely in DMs (start, break, finish, stop)
 - 🛌 **Break Reasons**: optional flag that asks for and records a reason whenever you start a break
-- 🗓️ **Reality Calendar**: separately linked calendar that receives an event (start/end, task name, break time and reasons) whenever a focus session is finished
+- 🗓️ **Reality Calendar**: separately linked calendar that receives an event (start/end, task name, break time and reasons) whenever a focus session ends (finished, stopped, or timed out)
 - 🫀 **Prebuilt Habit — Heart Coherence**: at a set time, join a designated voice channel; the bot plays `assets/heart-coherence.mp3`; the habit completes when the mp3 ends or you leave the channel
 - 🧹 **Prebuilt Habit — Environment Optimization**: upload example workspace photos + instructions; before a session you submit a new photo and the decision AI judges whether your environment is optimized
 - 🧱 **Reliability**: WAL-mode SQLite with extra indexes and clean shutdown checkpoints, scheduler overlap guards, timer restoration for open sessions/breaks after restarts, and component-limit validation for Discord modals
@@ -49,12 +49,12 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 
 - Focus timeout notification now points at real actions (`/finish` and the session log buttons) instead of the removed `/session` commands; other stale command references in user-facing copy were fixed too.
 - Notification delivery is now configured per feature (daily summary, break reminders, session notices, calendar notices) as **DM** or a **channel/thread**, via `/settings` → **Notification Delivery**. The old "daily summary in DMs" flag is kept as the legacy default.
-- **DM focus sessions** (`dmFocusEnabled`): `/focus start|break|finish|stop` runs a focus session without a voice channel, including from DMs.
+- **DM focus sessions** (`dmFocusEnabled`): `/focus start|break|finish|stop` runs a focus session without a voice channel, including from DMs. DM sessions skip the min-duration discard policy and post their summary embed back to the user.
 - **Break reasons** (`breakReasonsEnabled`): after choosing a break duration the bot asks why; your next message is stored on the break and shown in the reality calendar event.
-- **Reality calendar** (`realityCalendarEnabled`): link a separate calendar in `/settings` → **Reality Calendar**. Finished sessions create an event titled with the session task, spanning the real start/end time, with focus duration, break time, and break reasons in the description.
+- **Reality calendar** (`realityCalendarEnabled`): link a separate calendar in `/settings` → **Reality Calendar**. Ended sessions (finished, stopped, or timed out) create an event titled with the session task, spanning the real start/end time, with focus duration, break time, break reasons, and completion type in the description.
 - **Prebuilt habits** appear in `/habits` when their flag is on:
-  - **Heart coherence** (`heartCoherenceEnabled`): `/prebuilt heart time channel mp3` sets the join time, voice channel, and mp3 toggle. The bot joins the channel, plays the (renameable) `assets/heart-coherence.mp3`, and marks the habit done when the mp3 ends or you leave.
-  - **Environment optimization** (`environmentHabitEnabled`): `/prebuilt env-example photo instructions` stores example photos (one per environment, repeatable) and guidance; `/prebuilt env-mode` chooses "every session" or "first session of the day". Before a session the bot asks for a photo; the decision AI compares it to your examples and marks the habit passed/failed. No photo within 10 minutes fails the habit for the day.
+  - **Heart coherence** (`heartCoherenceEnabled`): `/prebuilt heart time channel mp3 window` sets the join time, voice channel, mp3 toggle, and the join window (default 60 min). The bot joins the channel, plays the (renameable) `assets/heart-coherence.mp3` (override with `HEART_COHERENCE_MP3_PATH`), and marks the habit done when the mp3 ends or you leave.
+  - **Environment optimization** (`environmentHabitEnabled`): `/prebuilt env-example photo instructions` stores example photos (saved locally under `assets/env-examples/`, one per environment, repeatable) and guidance; `/prebuilt env-mode` chooses "every session" or "first session of the day" and the photo window (default 10 min). Before a session the bot asks for a photo; the decision AI compares it to your examples and marks the habit passed/failed. No photo within the window fails the habit for the day. Pending photo requests are stored in SQLite and survive restarts.
 - Google OAuth now requests `calendar.events` scope for reality calendar events — re-run `npm run setup:calendar` once after upgrading.
 
 ## What's New in 3.10.0
@@ -93,7 +93,7 @@ Pact uses button/form interfaces for consolidated commands and keeps only non-ov
   - Page 1: timezone, **separate reminder channel and daily-summary/weekly-review channel**, daily summary ({time, timezone, private DM toggle}), productivity settings, notification delivery (DM or channel/thread per feature), and the reality calendar link. Channel/thread fields accept names (with or without #) or IDs.
   - Page 2: feature flag toggle buttons
   - Page 3: Notion connect/disconnect forms
-- `/prebuilt` - Configure prebuilt habits: `status`, `heart time channel mp3`, `env-example photo instructions`, `env-mode`, `env-clear`
+- `/prebuilt` - Configure prebuilt habits: `status`, `heart time channel mp3 window`, `env-example photo instructions`, `env-mode mode window`, `env-clear`
 - `/habits` - Habit tracker interface with add/edit/complete/remove buttons and forms
 - `/notes` - Fleeting notes interface with add/edit/complete/delete/clear-completed buttons and forms
 
@@ -193,7 +193,7 @@ The habit tracker is a per-user feature flag (`habitTrackingEnabled`), disabled 
 3. **Break Timer** - Flowmodoro breaks (20% or 60% of focus time, or custom) with return tracking
 4. **Timeout** - Leaving the focus channel without finishing triggers a warning, then a timeout after 5 more minutes. Starting a new session after a timeout asks whether to mark the previous session finished, unfinished, or continue it
 5. **Completion** - Finish/stop via buttons, `/finish`, or `/focus finish|stop`; optional proof can be uploaded
-6. **Reality Calendar** - When a session finishes and the reality calendar is linked + enabled, an event is created with the task name as title, the real start/end times, and duration/break details (including break reasons) in the description
+6. **Reality Calendar** - When a session ends (finished, stopped, or timed out) and the reality calendar is linked + enabled, an event is created with the task name as title, the real start/end times, and duration/break details (including break reasons and completion type) in the description
 
 Sessions shorter than **10 minutes** or longer than **5 hours** are deleted and excluded from stats (configurable via `sessionPolicy`).
 
@@ -215,17 +215,18 @@ Sessions shorter than **10 minutes** or longer than **5 hours** are deleted and 
 Both prebuilt habits are off by default and are toggled from `/settings` → Feature Flags. When enabled they appear in `/habits` and are tracked automatically (they cannot be completed manually).
 
 **Heart coherence** (`heartCoherenceEnabled`)
-- `/prebuilt heart time:07:00 channel:#heart-coherence mp3:true` sets the join time, designated voice channel, and whether the mp3 plays
-- At the join time the bot reminds you to join the channel (once per day, within a 60-minute window)
-- When you join, the bot joins the channel and plays `assets/heart-coherence.mp3` (rename/replace that file to change the audio). If mp3 playback is off, the habit completes on join
+- `/prebuilt heart time:07:00 channel:#heart-coherence mp3:true window:60` sets the join time, designated voice channel, mp3 toggle, and the join window in minutes (default 60)
+- At the join time the bot reminds you to join the channel (once per day, within the join window)
+- When you join, the bot joins the channel and plays `assets/heart-coherence.mp3` (rename/replace that file or set `HEART_COHERENCE_MP3_PATH`). If mp3 playback is off, or the mp3 file is missing, the habit completes on join
 - The habit is marked done when the mp3 finishes or you leave the voice channel
-- Being within 5 minutes of the join time counts as on time; joining later counts as late
+- Being within 5 minutes of the join time counts as on time; joining later counts as late; joining after the window closes is ignored
 
 **Environment optimization** (`environmentHabitEnabled`)
-- `/prebuilt env-example photo:<image> instructions:<text>` stores an example photo of an optimized workspace (repeat for multiple environments). Instructions guide the judge AI (e.g. "water bottle nearby, no phones visible")
-- `/prebuilt env-mode mode:every_session|first_session_of_day` controls whether a photo is required before every session or only the first session each day
-- `/prebuilt env-clear` removes example photos; the habit is skipped while no examples exist
-- Before a session starts the bot asks for a photo. Submit an image within 10 minutes; the decision AI compares it to your examples/instructions and marks the habit passed or failed for the day. No photo in time fails the habit for the day
+- `/prebuilt env-example photo:<image> instructions:<text>` stores an example photo of an optimized workspace (saved to `assets/env-examples/`, repeat for multiple environments). Instructions guide the judge AI (e.g. "water bottle nearby, no phones visible")
+- `/prebuilt env-mode mode:every_session|first_session_of_day window:10` controls whether a photo is required before every session or only the first session each day, and how many minutes you have to submit it (default 10)
+- `/prebuilt env-clear` removes example photos (and their local files); the habit is skipped while no examples exist
+- Before a session starts the bot asks for a photo. Submit an image within the window; the decision AI compares it to your examples/instructions and marks the habit passed or failed for the day. No photo in time fails the habit for the day
+- Pending photo requests are stored in `pending_env_photos`, so restarts keep the deadline and still fail the habit on expiry
 
 ### Custom Habit Tracker
 
@@ -372,7 +373,7 @@ The flags are stored per Discord user in `user_feature_flags`; old server-wide f
 
 ## Database Schema
 
-SQLite tables include: `sessions`, `breaks` (now with `reason`/`reason_pending`), `reminders`, `user_stats`, `user_settings` (summary time/channel, timezone, `last_productivity_review_date`, productivity threshold mode/percent/stdev multiplier), `calendar_changes`, `fleeting_notes`, `accountability_settings`, `accountability_links`, `accountability_alerts`, `habit_system_settings`, `habit_definitions` (now with `kind` and `config` for prebuilt habits), `habit_completions`, `weekly_self_regulation`, `self_regulation_prompts`, `notification_routes`, `reality_calendars`, and `user_feature_flags`. Existing databases are migrated automatically at startup.
+SQLite tables include: `sessions`, `breaks` (now with `reason`/`reason_pending`), `pending_env_photos`, `reminders`, `user_stats`, `user_settings` (summary time/channel, timezone, `last_productivity_review_date`, productivity threshold mode/percent/stdev multiplier), `calendar_changes`, `fleeting_notes`, `accountability_settings`, `accountability_links`, `accountability_alerts`, `habit_system_settings`, `habit_definitions` (now with `kind` and `config` for prebuilt habits), `habit_completions`, `weekly_self_regulation`, `self_regulation_prompts`, `notification_routes`, `reality_calendars`, and `user_feature_flags`. Existing databases are migrated automatically at startup.
 
 Legacy token/gacha/submission tables are no longer created by new installs; existing databases may still contain them. Their schema is archived in [`archive/db/legacy_habit_tables.sql`](archive/db/legacy_habit_tables.sql).
 
@@ -411,7 +412,9 @@ archive/                   # Preserved legacy commands (session stop/break/modif
 - `npm start` — Run compiled bot
 - `npm run deploy` — Deploy slash commands
 - `npm run setup:calendar` — Google OAuth helper
-- `npm run typecheck` / `npm test` — Typecheck
+- `npm run typecheck` — Typecheck
+- `npm test` — Typecheck + unit self-check (`tests/selfcheck.ts`)
+- `npm run test:unit` — Pure-logic self-check only (routing, habit times, streak rules, windows)
 - Voice playback requires `ffmpeg-static` (binary downloaded at install) and `opusscript`
 
 Unhandled errors are written to `logs/errors.json`; if `adminUserId` is set, the admin also gets rate-limited DMs.

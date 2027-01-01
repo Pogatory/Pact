@@ -37,7 +37,10 @@ export async function startBreak(
 
   await updateBreakStatus(client, guildId, userId, breakDuration, breakEndTime);
   scheduleBreakEnd(client, guildId, userId, userName, breakDuration);
-  await promptBreakReason(client, guildId, userId);
+  // Don't block the interaction reply on the reason prompt.
+  void promptBreakReason(client, guildId, userId).catch(error =>
+    console.error('Error prompting for break reason:', error)
+  );
 
   return breakEndTime;
 }

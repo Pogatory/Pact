@@ -4,11 +4,13 @@ import {
   clearEnvironmentExamples,
   describeHeartCoherence,
   enableHeartCoherenceHabit,
+  envWindowMinutes,
   getEnvironmentHabit,
   getHeartCoherenceHabit,
   setEnvironmentMode,
+  setEnvironmentWindow,
 } from '../services/prebuiltHabitService';
-import { getHabitByKind, parseHabitConfig, formatMinutesAsHHMM } from '../services/customHabitService';
+import { parseHabitConfig } from '../services/customHabitService';
 import { isFeatureEnabled } from '../utils/featureFlags';
 
 export const data = new SlashCommandBuilder()
@@ -22,6 +24,7 @@ export const data = new SlashCommandBuilder()
       .addStringOption(opt => opt.setName('time').setDescription('Join time HH:MM (in your timezone)').setRequired(true))
       .addChannelOption(opt => opt.setName('channel').setDescription('Voice channel to join').setRequired(true))
       .addBooleanOption(opt => opt.setName('mp3').setDescription('Play the heart coherence mp3 (default true)').setRequired(false))
+      .addIntegerOption(opt => opt.setName('window').setDescription('Minutes after the join time the habit still counts (default 60)').setRequired(false).setMinValue(1).setMaxValue(240))
   )
   .addSubcommand(sub =>
     sub
@@ -44,6 +47,7 @@ export const data = new SlashCommandBuilder()
             { name: 'First session of the day', value: 'daily' }
           )
       )
+      .addIntegerOption(opt => opt.setName('window').setDescription('Minutes allowed to submit the photo (default 10)').setRequired(false).setMinValue(1).setMaxValue(120))
   )
   .addSubcommand(sub => sub.setName('env-clear').setDescription('Remove all environment example photos'));
 
@@ -72,7 +76,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
           {
             name: 'Environment optimization',
             value: env
-              ? `Mode: ${envConfig?.mode === 'every' ? 'every session' : 'first session of the day'} • Examples: ${(envConfig?.examples ?? []).length}`
+              ? `Mode: ${envConfig?.mode === 'every' ? 'every session' : 'first session of the day'} • Examples: ${(envConfig?.examples ?? []).length} • Window: ${envWindowMinutes(envConfig ?? { mode: 'daily', examples: [] })}m`
               : 'disabled — enable the environment optimization flag in `/settings`',
           }
         )
@@ -97,10 +101,12 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       const timeMinutes = parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
       const channel = interaction.options.getChannel('channel', true);
       const mp3 = interaction.options.getBoolean('mp3') ?? true;
+      const windowMinutes = interaction.options.getInteger('window') ?? undefined;
       const habit = await enableHeartCoherenceHabit(userId, guildId, {
         timeMinutes,
         voiceChannelId: channel.id,
         playMp3: mp3,
+        windowMinutes,
       });
       await interaction.editReply({ content: `✅ Heart coherence habit updated.\n${describeHeartCoherence(habit)}` });
       return;
@@ -118,6 +124,8 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
       }
       const result = await addEnvironmentExample(userId, guildId, {
         url: photo.url,
+        contentType: photo.contentType,
+        name: photo.name,
         instructions: interaction.options.getString('instructions')?.trim() || undefined,
       });
       await interaction.editReply({
@@ -131,9 +139,11 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     if (sub === 'env-mode') {
       const mode = interaction.options.getString('mode', true) === 'every' ? 'every' : 'daily';
       const ok = await setEnvironmentMode(userId, guildId, mode);
+      const windowMinutes = interaction.options.getInteger('window');
+      if (ok && windowMinutes !== null) await setEnvironmentWindow(userId, guildId, windowMinutes);
       await interaction.editReply({
         content: ok
-          ? `✅ Environment photo required: ${mode === 'every' ? 'before every session' : 'first session of each day'}.`
+          ? `✅ Environment photo required: ${mode === 'every' ? 'before every session' : 'first session of each day'}${windowMinutes !== null ? ` (within ${windowMinutes} min)` : ''}.`
           : '❌ Enable the environment optimization habit in `/settings` first.',
       });
       return;

@@ -288,6 +288,17 @@ function createTables(): void {
       )
     `);
 
+    // Pending environment-photo requests (survive restarts; expired by scheduler)
+    db.run(`
+      CREATE TABLE IF NOT EXISTS pending_env_photos (
+        user_id TEXT PRIMARY KEY,
+        habit_id INTEGER NOT NULL,
+        guild_id TEXT NOT NULL,
+        date_key TEXT NOT NULL,
+        deadline_at TEXT NOT NULL
+      )
+    `);
+
     // Tracks weekly review prompts and next-day pings for missing plans
     db.run(`
       CREATE TABLE IF NOT EXISTS self_regulation_prompts (

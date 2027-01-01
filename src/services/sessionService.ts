@@ -566,14 +566,16 @@ async function buildSessionEmbed(
  * Delete sessions that are outside the configured validity window and return a
  * note explaining the deletion (or undefined if kept).
  */
-async function discardIfInvalid(sessionId: number, duration: number): Promise<string | undefined> {
+async function discardIfInvalid(sessionId: number, duration: number, guildId?: string): Promise<string | undefined> {
   const policy = getSessionPolicy();
-  if (duration >= policy.minMinutes && duration <= policy.maxMinutes) {
+  // DM sessions have no voice channel to verify; only the max-duration guard applies.
+  const minMinutes = guildId === 'dm' ? 0 : policy.minMinutes;
+  if (duration >= minMinutes && duration <= policy.maxMinutes) {
     return undefined;
   }
 
-  const reason = duration < policy.minMinutes
-    ? `under ${policy.minMinutes} min`
+  const reason = duration < minMinutes
+    ? `under ${minMinutes} min`
     : `over ${policy.maxMinutes} min`;
 
   await dbRun(getDb(), 'DELETE FROM sessions WHERE id = ?', [sessionId]);
@@ -647,7 +649,7 @@ export async function completeSession(
       await dbRun(db, 'UPDATE sessions SET timeout_reviewed = 0 WHERE id = ?', [session.id]);
     }
 
-    const discardNote = await discardIfInvalid(session.id, duration);
+    const discardNote = await discardIfInvalid(session.id, duration, guildId);
 
     // Clear any pending timeouts
     cancelSessionTimeout(guildId, userId);
@@ -665,11 +667,17 @@ export async function completeSession(
     const sessionWithNote = { ...session, completion_note: normalizedNote };
     await updateSessionEmbed(client, guildId, sessionWithNote, duration, completionType, imageUrl, discardNote ?? undefined);
 
-    if (completionType === 'finished' && !discardNote) {
-      await checkAllTasksCompleted(client, guildId, userId);
-      await createRealityCalendarEvent(guildId, userId, session, now, duration).catch(error => {
+    if (!discardNote) {
+      if (completionType === 'finished') {
+        await checkAllTasksCompleted(client, guildId, userId);
+      }
+      await createRealityCalendarEvent(guildId, userId, session, now, duration, completionType).catch(error => {
         console.error('Error creating reality calendar event:', error);
       });
+      if (guildId === 'dm') {
+        const embed = await buildSessionEmbed(guildId, sessionWithNote, duration, completionType, imageUrl);
+        await sendNotification(client, guildId, userId, 'session', { embeds: [embed] });
+      }
     }
 
     return {

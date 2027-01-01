@@ -1,6 +1,35 @@
 import { Attachment } from 'discord.js';
+import fs from 'fs';
+import path from 'path';
 import { getAiConfig } from '../utils/config';
 import { askDecisions, downloadAttachmentImage, getNoulBoolean } from './decisionService';
+
+const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+function mimeFromPath(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.png') return 'image/png';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.gif') return 'image/gif';
+  if (ext === '.bmp') return 'image/bmp';
+  return 'image/jpeg';
+}
+
+/** Load a stored example photo (disk path under the project root) as a data URL. */
+function readLocalImageDataUrl(relativePath: string): string | null {
+  try {
+    const absolute = path.resolve(PROJECT_ROOT, relativePath);
+    if (!absolute.startsWith(PROJECT_ROOT + path.sep)) return null;
+    if (!fs.existsSync(absolute)) return null;
+    const stat = fs.statSync(absolute);
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_IMAGE_BYTES) return null;
+    const base64 = fs.readFileSync(absolute).toString('base64');
+    return `data:${mimeFromPath(relativePath)};base64,${base64}`;
+  } catch {
+    return null;
+  }
+}
 
 function getDecisionConfig(): { apiKey: string; model: string; fallbackModel: string } | null {
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
@@ -82,7 +111,7 @@ export async function evaluateEnvironmentPhoto({
   examples,
   submittedAttachment,
 }: {
-  examples: Array<{ url: string; instructions?: string }>;
+  examples: Array<{ url?: string; path?: string; instructions?: string }>;
   submittedAttachment: Attachment;
 }): Promise<EnvironmentDecisionResult> {
   const config = getDecisionConfig();
@@ -93,7 +122,11 @@ export async function evaluateEnvironmentPhoto({
 
   const exampleImages: string[] = [];
   for (const example of examples.slice(0, 4)) {
-    const dataUrl = await downloadAttachmentImage({ url: example.url, contentType: null, name: example.url } as any);
+    const dataUrl = example.path
+      ? readLocalImageDataUrl(example.path)
+      : example.url
+        ? await downloadAttachmentImage({ url: example.url, contentType: null, name: example.url } as any)
+        : null;
     if (dataUrl) exampleImages.push(dataUrl);
   }
 

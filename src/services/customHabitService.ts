@@ -67,7 +67,7 @@ export async function setHabitSystemEnabled(
   }
 }
 
-function applyFailure(streak: number, consecutiveMisses: number): { streak: number; misses: number } {
+export function applyFailure(streak: number, consecutiveMisses: number): { streak: number; misses: number } {
   const currentMisses = Number(consecutiveMisses) || 0;
   if (currentMisses >= 1) {
     // Second failure in a row sets the streak to zero.
