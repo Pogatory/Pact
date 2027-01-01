@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 4.3.0
+**Version:** 4.3.1
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -45,6 +45,12 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 
 > **Removed features:** The token/gacha system and daily `/habits submit` tracker were removed; the custom habit tracker is the active habit system. Their code is preserved in [`archive/`](archive/README.md) for future reuse.
 
+## What's New in 4.3.1
+
+- **`/settings` deduplication**: removed the duplicate reminder/summary channel fields from **Basics** and the duplicate DM toggle from **Summary & Productivity**. **Delivery** is now the single place to set DM vs channel/thread for every notification feature (the permanent Delivery note on page 1 reflects the effective routes).
+- **Bug fix**: Delivery updates are now validated for all fields before any route is saved, so an invalid channel no longer leaves a partially-applied update.
+- **Docs/version**: README updated and version bumped to 4.3.1.
+
 ## What's New in 4.3.0
 
 - **Focus channel deduplication**: removed the admin `Default focus interface` field from `/config`; focus interface (DM or channel) is configured per user in `/settings` → Delivery.
@@ -73,7 +79,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 
 - `/prebuilt` was removed; prebuilt habit configuration now lives in `/settings` → **Feature Flags** (buttons appear when the heart coherence / environment optimization flags are on, and you add example photos by pressing **Add example photo** and sending the photo with optional instructions as the caption).
 - `/settings` buttons were consolidated — each button edits a whole group in one form:
-  - **Basics**: timezone, reminder channel, summary channel, break reminder
+  - **Basics**: timezone and break reminder
   - **Summary & Productivity**: summary time, daily-summary DM, productivity mode/percent/stdev multiplier
   - **Delivery**: routes for all four notification features, including your focus interface (DM or channel)
   - **Integrations** page: single **Notion** form (connect or disconnect by leaving the database ID empty) and **Reality Calendar**
@@ -124,7 +130,7 @@ Pact uses button/form interfaces for consolidated commands and keeps only non-ov
   - Page 1: overview + **Server & Reminders** (reminder delay, error-log admin, focus voice channel, session log channel, optional debug-summary recipient), **AI Chatbot** (enabled, models, history, follow-ups), **Google Calendar** (add/remove)
   - Page 2: Connections — Google Calendar and Notion listings, plus the Google Calendar edit form and authorization link
 - `/settings` - Personal multipage interface (consolidated buttons — each opens one form editing several related settings):
-  - Page 1: overview + **Basics** (timezone, reminder channel, summary channel, break reminder), **Summary & Productivity** (summary time, DM toggle, productivity thresholds), **Delivery** (DM or channel/thread per notification feature). Channel/thread fields accept names (with or without #) or IDs; `none` clears a channel.
+  - Page 1: overview + **Basics** (timezone and break reminder), **Summary & Productivity** (summary time and productivity thresholds), **Delivery** (DM or channel/thread per notification feature, including daily summary DM/channel). Channel/thread fields accept names, `<#id>` mentions, or IDs.
   - Page 2: feature flags multi-select dropdown + prebuilt habit buttons when their flags are enabled (**Heart coherence**, **Environment**, **Add example photo**).
   - Page 3: **Notion** (connect, or disconnect by leaving the database ID empty) and **Reality Calendar**.
 - `/habits` - Habit tracker interface with add/edit/complete/remove buttons and forms

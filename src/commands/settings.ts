@@ -129,19 +129,9 @@ export async function buildSettingsPage(
       .addFields(
         { name: 'Timezone', value: settings?.timezone || 'UTC', inline: true },
         {
-          name: 'Reminder channel',
-          value: settings?.personal_channel_id ? `<#${settings.personal_channel_id}>` : 'not configured',
-          inline: true,
-        },
-        {
-          name: 'Summary / weekly review channel',
-          value: settings?.daily_summary_channel_id ? `<#${settings.daily_summary_channel_id}>` : 'not configured',
-          inline: true,
-        },
-        {
           name: 'Daily summary',
           value: settings?.daily_summary_time ? `${settings.daily_summary_time} (timezone above)` : 'not configured',
-          inline: false,
+          inline: true,
         },
         { name: 'Notification delivery', value: routeSummary.slice(0, 1024), inline: false },
         {
@@ -362,15 +352,12 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
     modal.setCustomId('settings_basics_modal').setTitle('Basics');
     modal.addComponents(
       textField('timezone', 'IANA timezone (e.g. America/New_York)', false, settings?.timezone || 'UTC'),
-      textField('reminder_channel', 'Reminder channel/thread (blank keep, none clear)', false, settings?.personal_channel_id ? `<#${settings.personal_channel_id}>` : ''),
-      textField('summary_channel', 'Summary channel/thread (blank keep, none clear)', false, settings?.daily_summary_channel_id ? `<#${settings.daily_summary_channel_id}>` : ''),
       textField('break_reminder', 'Hourly break reminder (true/false)', false, settings?.break_reminder_enabled === undefined ? 'true' : String(Boolean(Number(settings.break_reminder_enabled))))
     );
   } else if (interaction.customId === 'settings_edit_summary') {
     modal.setCustomId('settings_summary_modal').setTitle('Summary & Productivity');
     modal.addComponents(
       textField('time', 'Daily summary time HH:MM (blank keeps current)', false, settings?.daily_summary_time || '18:00'),
-      textField('dm', 'Daily summary in DMs (true/false)', false, Number(settings?.dm_summary_enabled) ? 'true' : 'false'),
       textField('mode', 'Productivity threshold mode (percent/stdev)', false, settings?.productivity_threshold_mode || 'percent'),
       textField('percent', 'Productivity percent threshold (default 10)', false, String(settings?.productivity_threshold_percent ?? 10)),
       textField('stdev_multiplier', 'Productivity stdev multiplier (default 1)', false, String(settings?.productivity_threshold_stdev_multiplier ?? 1))
@@ -474,23 +461,6 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     }
     const timezone = timezoneRaw || current?.timezone || 'UTC';
 
-    const resolveChannelField = async (raw: string, currentId?: string | null): Promise<string | null | undefined> => {
-      if (!raw) return undefined; // keep
-      if (/^none$/i.test(raw)) return null; // clear
-      const id = await resolveChannelByName(interaction, raw);
-      if (!id) throw new Error(`Channel or thread not found: ${raw}`);
-      return id;
-    };
-    let personalChannelId: string | null | undefined;
-    let summaryChannelId: string | null | undefined;
-    try {
-      personalChannelId = await resolveChannelField(field('reminder_channel'), current?.personal_channel_id);
-      summaryChannelId = await resolveChannelField(field('summary_channel'), current?.daily_summary_channel_id);
-    } catch (error: any) {
-      await interaction.reply({ content: `❌ ${error.message}`, flags: MessageFlags.Ephemeral });
-      return;
-    }
-
     const breakRaw = field('break_reminder').toLowerCase();
     if (breakRaw && breakRaw !== 'true' && breakRaw !== 'false') {
       await interaction.reply({ content: '❌ Break reminder must be `true` or `false`.', flags: MessageFlags.Ephemeral });
@@ -500,21 +470,16 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
       current?.break_reminder_enabled === undefined ? true : Boolean(Number(current.break_reminder_enabled));
     const breakEnabled = breakRaw ? breakRaw === 'true' : previousBreak;
 
-    const nextPersonal = personalChannelId === undefined ? current?.personal_channel_id ?? null : personalChannelId;
-    const nextSummary = summaryChannelId === undefined ? current?.daily_summary_channel_id ?? null : summaryChannelId;
-
     await dbRun(
       db,
-      `INSERT INTO user_settings (user_id, guild_id, timezone, personal_channel_id, daily_summary_channel_id, break_reminder_enabled, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+      `INSERT INTO user_settings (user_id, guild_id, timezone, break_reminder_enabled, updated_at)
+       VALUES (?, ?, ?, ?, datetime('now'))
        ON CONFLICT(user_id) DO UPDATE SET
          guild_id = COALESCE(excluded.guild_id, user_settings.guild_id),
          timezone = excluded.timezone,
-         personal_channel_id = excluded.personal_channel_id,
-         daily_summary_channel_id = excluded.daily_summary_channel_id,
          break_reminder_enabled = excluded.break_reminder_enabled,
          updated_at = datetime('now')`,
-      [userId, guildId ?? current?.guild_id ?? 'dm', timezone, nextPersonal, nextSummary, breakEnabled ? 1 : 0]
+      [userId, guildId ?? current?.guild_id ?? 'dm', timezone, breakEnabled ? 1 : 0]
     );
 
     if (breakEnabled !== previousBreak) {
@@ -523,9 +488,7 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     }
 
     await interaction.reply({
-      content:
-        `✅ Basics updated.\nTimezone: ${timezone}\nReminder channel: ${nextPersonal ? `<#${nextPersonal}>` : 'none'}\n` +
-        `Summary channel: ${nextSummary ? `<#${nextSummary}>` : 'none'}\nBreak reminder: ${breakEnabled ? 'on' : 'off'}`,
+      content: `✅ Basics updated.\nTimezone: ${timezone}\nBreak reminder: ${breakEnabled ? 'on' : 'off'}`,
       flags: MessageFlags.Ephemeral,
     });
     return;
@@ -539,13 +502,6 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
       await interaction.reply({ content: '❌ Invalid time. Use HH:MM.', flags: MessageFlags.Ephemeral });
       return;
     }
-    const dmRaw = field('dm').toLowerCase();
-    if (dmRaw && dmRaw !== 'true' && dmRaw !== 'false') {
-      await interaction.reply({ content: '❌ DM delivery must be `true` or `false`.', flags: MessageFlags.Ephemeral });
-      return;
-    }
-    const dm = dmRaw === 'true' ? 1 : dmRaw === 'false' ? 0 : Number(current?.dm_summary_enabled) ? 1 : 0;
-
     const modeRaw = field('mode').toLowerCase();
     if (modeRaw && modeRaw !== 'percent' && modeRaw !== 'stdev') {
       await interaction.reply({ content: '❌ Mode must be `percent` or `stdev`.', flags: MessageFlags.Ephemeral });
@@ -569,28 +525,22 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     await dbRun(
       db,
       `INSERT INTO user_settings
-         (user_id, guild_id, daily_summary_time, dm_summary_enabled, productivity_threshold_mode,
+         (user_id, guild_id, daily_summary_time, productivity_threshold_mode,
           productivity_threshold_percent, productivity_threshold_stdev_multiplier, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+       VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(user_id) DO UPDATE SET
          guild_id = COALESCE(excluded.guild_id, user_settings.guild_id),
          daily_summary_time = excluded.daily_summary_time,
-         dm_summary_enabled = excluded.dm_summary_enabled,
          productivity_threshold_mode = excluded.productivity_threshold_mode,
          productivity_threshold_percent = excluded.productivity_threshold_percent,
          productivity_threshold_stdev_multiplier = excluded.productivity_threshold_stdev_multiplier,
          updated_at = datetime('now')`,
-      [userId, guildId ?? current?.guild_id ?? 'dm', time, dm, mode, nextPercent, nextMultiplier]
+      [userId, guildId ?? current?.guild_id ?? 'dm', time, mode, nextPercent, nextMultiplier]
     );
-
-    // Keep the per-feature route in sync so the summary DM toggle and Delivery modal agree.
-    const summaryChannel = current?.daily_summary_channel_id || current?.personal_channel_id || null;
-    if (dm) await setNotificationRoute(userId, 'daily_summary', 'dm', null);
-    else if (summaryChannel) await setNotificationRoute(userId, 'daily_summary', 'channel', summaryChannel);
 
     await interaction.reply({
       content:
-        `✅ Summary & productivity updated.\nTime: ${time} • DM: ${dm ? 'yes' : 'no'}\n` +
+        `✅ Summary & productivity updated.\nTime: ${time}\n` +
         `Productivity: ${mode}, ${nextPercent}%, x${nextMultiplier}`,
       flags: MessageFlags.Ephemeral,
     });
@@ -598,13 +548,12 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
   }
 
   if (interaction.customId === 'settings_delivery_modal') {
-    const updates: string[] = [];
+    const pending: Array<{ key: NotificationFeature; mode: 'dm' | 'channel'; channelId: string | null; text: string }> = [];
     for (const { key, label } of NOTIFICATION_FEATURES) {
       const parsed = parseRouteInput(field(key));
       if (!parsed) continue;
       if (parsed.mode === 'dm') {
-        await setNotificationRoute(userId, key, 'dm', null);
-        updates.push(`${label}: DM`);
+        pending.push({ key, mode: 'dm', channelId: null, text: `${label}: DM` });
         continue;
       }
       const channelId = await resolveChannelByName(interaction, parsed.channel!);
@@ -612,11 +561,13 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
         await interaction.reply({ content: `❌ Channel or thread for ${label} not found: ${parsed.channel}`, flags: MessageFlags.Ephemeral });
         return;
       }
-      await setNotificationRoute(userId, key, 'channel', channelId);
-      updates.push(`${label}: <#${channelId}>`);
+      pending.push({ key, mode: 'channel', channelId, text: `${label}: <#${channelId}>` });
+    }
+    for (const item of pending) {
+      await setNotificationRoute(userId, item.key, item.mode, item.channelId);
     }
     await interaction.reply({
-      content: updates.length ? `✅ Notification delivery updated:\n${updates.join('\n')}` : 'No routes changed.',
+      content: pending.length ? `✅ Notification delivery updated:\n${pending.map(p => p.text).join('\n')}` : 'No routes changed.',
       flags: MessageFlags.Ephemeral,
     });
     return;
