@@ -277,7 +277,7 @@ export async function buildSettingsPage(
           '\n\n_Prebuilt habits are per server and available when the Habit tracker flag is enabled._'
       )
       .setFooter({ text: `Page 2 / ${PAGE_COUNT} • /settings` });
-  } else if (safePage === 2) {
+  } else if (safePage === 3) {
     const notion = Object.entries(guildConfig?.notionCalendar ?? {});
     const reality = await getRealityCalendar(userId);
     embed = new EmbedBuilder()
@@ -301,11 +301,11 @@ export async function buildSettingsPage(
           value: reality?.calendar_id ? `\`${reality.calendar_id}\`` : 'not linked',
         }
       )
-      .setFooter({ text: `Page 3 / ${PAGE_COUNT} • /settings` });
+      .setFooter({ text: `Page 4 / ${PAGE_COUNT} • /settings` });
   } else {
     const acctGuildId = interaction.guildId ?? settings?.guild_id ?? 'dm';
     embed = await buildAccountabilityPage(userId, acctGuildId);
-    embed.setFooter({ text: `Page 4 / ${PAGE_COUNT} • /settings` });
+    embed.setFooter({ text: `Page 3 / ${PAGE_COUNT} • /settings` });
   }
 
   if (safePage === 1) {
@@ -407,7 +407,7 @@ export async function buildSettingsPage(
     if (prebuiltButtons.length) {
       rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...prebuiltButtons));
     }
-  } else if (safePage === 2) {
+  } else if (safePage === 3) {
     rows.push(
       new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId('settings_edit_notion').setLabel('Notion').setStyle(ButtonStyle.Primary),
@@ -472,7 +472,7 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
     acctSettings.lockdownUntil = null;
     acctSettings.lockdownStartedAt = null;
     await upsertAccountabilitySettings(acctSettings);
-    await interaction.update(await buildSettingsPage(interaction, userId, 3));
+    await interaction.update(await buildSettingsPage(interaction, userId, 2));
     return;
   }
 

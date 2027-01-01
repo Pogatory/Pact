@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 4.4.0
+**Version:** 4.4.1
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -24,7 +24,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 📝 **Weekly STOP / START / CONTINUE**: Included directly in the weekly productivity review with a button + form; requires at least one item per section, pings the next day if missing, and feeds back into the next review
 - ⚙️ **Config Command**: `/config` combines bot configuration, server setup, and Google Calendar management for admins
 - 🚩 **Feature Flags**: `/settings` page 2 lists and toggles **personal** features (habit tracker, voice reminders, justifications, weekly productivity reviews, self-regulation). Everything is **disabled by default**; each user opts in.
-- 🤝 **Accountability Partners**: Managed from `/settings` → Accountability (page 4) with mutual partner links approved in DMs; invite/remove accepts Discord usernames, display names, mentions, or IDs with ambiguity feedback, plus configurable completion-rate, not-started, and habit-missed alerts
+- 🤝 **Accountability Partners**: Managed from `/settings` → Accountability (page 3) with mutual partner links approved in DMs; invite/remove accepts Discord usernames, display names, mentions, or IDs with ambiguity feedback, plus configurable completion-rate, not-started, and habit-missed alerts
 - 🔒 **Lockdown Mode**: Emergency productivity mode with stricter accountability thresholds for a set duration
 - 🧑‍💼 **Server Info**: `/status` page 2 reports server details and the bot's permissions; `/status` page 1 also shows lockdown status
 - ☕ **Flowmodoro Break System**: Short (20%) or long (60%) breaks based on focus time, plus custom durations and break-end pings
@@ -45,9 +45,16 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 
 > **Removed features:** The token/gacha system and daily `/habits submit` tracker were removed; the custom habit tracker is the active habit system. Their code is preserved in [`archive/`](archive/README.md) for future reuse.
 
+## What's New in 4.4.1
+
+- **Settings page order**: Accountability & Lockdown is now `/settings` page 3 (Integrations moved to page 4), and Stop Lockdown refreshes that page.
+- **`/status` navigation fix**: Previous/Next buttons now use unique custom IDs on the two-page status view instead of colliding.
+- **AI lockdown tools**: added `start_lockdown` (with duration, max 30 days) and `stop_lockdown` chatbot tools.
+- **Version bumped** to 4.4.1.
+
 ## What's New in 4.4.0
 
-- **Accountability interface moved**: the entire accountability/lockdown page (partners, invites/removal, settings, alerts, lockdown start/stop) moved from `/status` to `/settings` → Accountability (page 4). `/status` now has two pages and page 1 shows lockdown status.
+- **Accountability interface moved**: the entire accountability/lockdown page (partners, invites/removal, settings, alerts, lockdown start/stop) moved from `/status` to `/settings` → Accountability (page 3). `/status` now has two pages and page 1 shows lockdown status.
 - **Configurable weekly review day**: `/settings` → Summary & Productivity now accepts a weekly review day (Monday–Sunday, default Monday); weekly productivity reviews land on that user-local weekday at the summary time.
 - **STOP / START / CONTINUE ping fix**: the next-day reminder now only marks a prompt as pinged after delivery succeeds, so a failed send is retried instead of silently lost.
 - **Accountability alert metrics**: `/stats` shows total accountability alerts and alerts per active day; daily summaries include the day's alert count; weekly productivity reviews include last-7-days vs previous-7-days alert counts.
@@ -140,8 +147,8 @@ Pact uses button/form interfaces for consolidated commands and keeps only non-ov
 - `/settings` - Personal multipage interface (consolidated buttons — each opens one form editing several related settings):
   - Page 1: overview + **Basics** (timezone and break reminder), **Summary & Productivity** (summary time, weekly review day, and productivity thresholds), **Delivery** (DM or channel/thread per notification feature, including daily summary DM/channel). Channel/thread fields accept names, `<#id>` mentions, or IDs.
   - Page 2: feature flags multi-select dropdown + prebuilt habit buttons when their flags are enabled (**Heart coherence**, **Environment**, **Add example photo**).
-  - Page 3: **Notion** (connect, or disconnect by leaving the database ID empty) and **Reality Calendar**.
-  - Page 4: **Accountability & Lockdown** — partners, pending invites, accountability settings/alerts, and start/stop lockdown buttons.
+  - Page 3: **Accountability & Lockdown** — partners, pending invites, accountability settings/alerts, and start/stop lockdown buttons.
+  - Page 4: **Notion** (connect, or disconnect by leaving the database ID empty) and **Reality Calendar**.
 - `/habits` - Habit tracker interface with add/edit/complete/remove buttons and forms
 - `/notes` - Fleeting notes interface with add/edit/complete/delete/clear-completed buttons and forms
 
@@ -317,14 +324,14 @@ Once per week on the configured weekday (Monday–Sunday, default Monday) at the
   - **Habit missed** (optional) when active custom habits with deadlines are not completed after deadline + 5 minutes
 - Alerts go to the user and all accepted accountability partners, deduplicated per task/day
 - Alert history is retained for `/stats` (total alerts and alerts per active day), daily summaries (today's alerts), and weekly reviews (weekly alerts)
-- Accountability settings, partner invites, and lockdown controls live in `/settings` → Accountability (page 4)
+- Accountability settings, partner invites, and lockdown controls live in `/settings` → Accountability (page 3)
 - Lockdown forces 100% completion, 1-minute grace, and `[LOCKDOWN]` alerts; expires automatically
 
 ### AI Chatbot
 
 Ping the bot in any channel or thread. It reads recent channel history and image attachments from the trigger message.
 
-**AI task tools:** `add_fleeting_note`, `list_fleeting_notes`, `clear_fleeting_notes`, `update_fleeting_note`, `get_productivity_insights`, `get_focus_progress`, `get_today_calendar_tasks`, `get_upcoming_calendar_tasks`, `get_daily_summary`, `get_habit_insights`, `find_server_members` (look up server display names/usernames/IDs), `get_accountability_status` (includes partner display names), `clear_accountability_alerts` (clears accountability alert history, optionally by date range), `clear_session_data` (deletes the user's sessions/breaks/reminders, optionally within a date range; full clears also reset weekly review state), `add_habit`, `list_habits`, `complete_habit`, `remove_habit`. All tools are user-scoped.
+**AI task tools:** `add_fleeting_note`, `list_fleeting_notes`, `clear_fleeting_notes`, `update_fleeting_note`, `get_productivity_insights`, `get_focus_progress`, `get_today_calendar_tasks`, `get_upcoming_calendar_tasks`, `get_daily_summary`, `get_habit_insights`, `find_server_members` (look up server display names/usernames/IDs), `get_accountability_status` (includes partner display names), `start_lockdown` (start for a duration), `stop_lockdown` (end active lockdown), `clear_accountability_alerts` (clears accountability alert history, optionally by date range), `clear_session_data` (deletes the user's sessions/breaks/reminders, optionally within a date range; full clears also reset weekly review state), `add_habit`, `list_habits`, `complete_habit`, `remove_habit`. All tools are user-scoped.
 
 - The bot reads this README as documentation context
 - Chat history is read on demand from Discord, not stored

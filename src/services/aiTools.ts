@@ -2,11 +2,16 @@ import { Client } from 'discord.js';
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
 import { resolveDisplayName } from '../utils/userNames';
-import { formatNoteDateTime, parseUserDateTime } from '../utils/timeParsing';
+import { formatNoteDateTime, parseDurationMinutes, parseUserDateTime } from '../utils/timeParsing';
 import { addDaysToDateKey, getDateKeyInTimeZone, getDayBoundsInTimeZone, getUserTimeZone, zonedDateTimeToUtcForDateKey } from '../utils/timezone';
 import { buildDailySummaryEmbed } from './summaryService';
 import { getUserStatsData } from './statsService';
-import { getAccountabilitySettings, isLockdownActive } from './accountabilityService';
+import {
+  ensureAccountabilitySettings,
+  getAccountabilitySettings,
+  isLockdownActive,
+  upsertAccountabilitySettings,
+} from './accountabilityService';
 import { getUserTasks } from './taskService';
 import {
   addHabit,
@@ -182,6 +187,28 @@ export function getAiToolDefinitions(): any[] {
       function: {
         name: 'get_accountability_status',
         description: 'Get the current user\'s accountability settings, partner links, and lockdown status for this server.',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'start_lockdown',
+        description: 'Start lockdown mode for the current user for a specified duration, e.g. "2h", "90m", or "1d" (max 30 days).',
+        parameters: {
+          type: 'object',
+          properties: {
+            duration: { type: 'string', description: 'Lockdown duration, e.g. "30m", "2h", "1d"' },
+          },
+          required: ['duration'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'stop_lockdown',
+        description: 'Stop the current user\'s active lockdown immediately.',
         parameters: { type: 'object', properties: {} },
       },
     },
@@ -775,6 +802,45 @@ export async function executeAiTool(
         lockdownUntil: settings.lockdownUntil,
         partners,
       });
+    }
+
+    if (name === 'start_lockdown') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      const duration = typeof args?.duration === 'string' ? args.duration.trim() : '';
+      if (!duration) return JSON.stringify({ error: 'duration is required, e.g. "2h", "90m", or "1d"' });
+      const minutes = parseDurationMinutes(duration);
+      if (!minutes || minutes <= 0) {
+        return JSON.stringify({ error: 'Invalid duration. Examples: 30m, 2h, 90m, 1d' });
+      }
+      if (minutes > 60 * 24 * 30) {
+        return JSON.stringify({ error: 'Lockdown duration cannot exceed 30 days' });
+      }
+      const settings = await ensureAccountabilitySettings(userId, guildId);
+      const now = new Date();
+      settings.lockdownStartedAt = now.toISOString();
+      settings.lockdownUntil = new Date(now.getTime() + minutes * 60 * 1000).toISOString();
+      await upsertAccountabilitySettings(settings);
+      const timezone = await getUserTimeZone(userId, guildId);
+      return JSON.stringify({
+        ok: true,
+        active: true,
+        durationMinutes: minutes,
+        lockdownUntil: settings.lockdownUntil,
+        lockdownUntilLocal: formatNoteDateTime(settings.lockdownUntil, timezone),
+      });
+    }
+
+    if (name === 'stop_lockdown') {
+      if (!guildId) return JSON.stringify({ error: 'This tool requires a server context' });
+      const settings = await getAccountabilitySettings(userId, guildId);
+      const wasActive = settings ? isLockdownActive(settings) : false;
+      if (!settings || (!settings.lockdownUntil && !settings.lockdownStartedAt)) {
+        return JSON.stringify({ ok: true, active: false, wasActive: false });
+      }
+      settings.lockdownUntil = null;
+      settings.lockdownStartedAt = null;
+      await upsertAccountabilitySettings(settings);
+      return JSON.stringify({ ok: true, active: false, wasActive });
     }
 
     if (name === 'clear_accountability_alerts') {

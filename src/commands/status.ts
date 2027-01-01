@@ -159,11 +159,11 @@ export async function buildStatusPage(
   const rows: ActionRowBuilder<ButtonBuilder>[] = [
     new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder()
-        .setCustomId(`status_page:${targetId}:${(safePage - 1 + PAGE_COUNT) % PAGE_COUNT}`)
+        .setCustomId(`status_page:${targetId}:${(safePage - 1 + PAGE_COUNT) % PAGE_COUNT}:prev`)
         .setLabel('Previous')
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
-        .setCustomId(`status_page:${targetId}:${(safePage + 1) % PAGE_COUNT}`)
+        .setCustomId(`status_page:${targetId}:${(safePage + 1) % PAGE_COUNT}:next`)
         .setLabel('Next')
         .setStyle(ButtonStyle.Primary)
     ),
