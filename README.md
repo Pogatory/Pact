@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 4.1.0
+**Version:** 4.1.1
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -44,6 +44,12 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🧱 **Reliability**: WAL-mode SQLite with extra indexes and clean shutdown checkpoints, scheduler overlap guards, timer restoration for open sessions/breaks after restarts, and component-limit validation for Discord modals
 
 > **Removed features:** The token/gacha system and daily `/habits submit` tracker were removed; the custom habit tracker is the active habit system. Their code is preserved in [`archive/`](archive/README.md) for future reuse.
+
+## What's New in 4.1.1
+
+- Interaction handling no longer cascades errors when Discord returns a transient failure (e.g. 503 on `deferReply`) or an expired interaction (`10062 Unknown interaction`): command and component handlers reply safely, expired-interaction errors are ignored by the error logger, and `/shutdown` still shuts the bot down even if its acknowledgement can't be delivered.
+- Outdated `/settings` and `/config` forms opened before an upgrade now reply "form is outdated" instead of failing silently.
+- Clearing the error-log admin in `/config` now also clears the in-memory admin until restart.
 
 ## What's New in 4.1.0
 
@@ -421,7 +427,7 @@ archive/                   # Preserved legacy commands (session stop/break/modif
 - `npm run deploy` — Deploy slash commands
 - `npm run setup:calendar` — Google OAuth helper
 - `npm run typecheck` — Typecheck
-- `npm test` — Typecheck + unit self-check (`tests/selfcheck.ts`, 8 checks)
+- `npm test` — Typecheck + unit self-check (`tests/selfcheck.ts`, 9 checks)
 - `npm run test:unit` — Pure-logic self-check only (routing, habit times, streak rules, windows)
 - Voice playback requires `ffmpeg-static` (binary downloaded at install) and `opusscript`
 

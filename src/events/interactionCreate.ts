@@ -1,6 +1,5 @@
 import {
   Events,
-  InteractionReplyOptions,
   Interaction,
   ActionRowBuilder,
   StringSelectMenuBuilder,
@@ -23,6 +22,7 @@ import { handleAccountabilityButton } from '../services/accountabilityService';
 import { formatTimeInTimeZone, getUserTimeZone } from '../utils/timezone';
 import { getInteractionDisplayName } from '../utils/userNames';
 import { handleWeeklyPlanButton, handleWeeklyPlanModal } from '../services/selfRegulationService';
+import { isExpiredInteractionError, safeErrorReply } from '../utils/interactionResponses';
 
 export const name = Events.InteractionCreate;
 
@@ -39,18 +39,14 @@ export async function execute(interaction: Interaction): Promise<void> {
       await command.execute(interaction);
     } catch (error) {
       console.error(`Error executing ${interaction.commandName}:`, error);
-      const errorMessage: InteractionReplyOptions = {
-        content: 'There was an error while executing this command!',
-        flags: MessageFlags.Ephemeral,
-      };
-
-      if (interaction.replied || interaction.deferred) {
-        await interaction.followUp(errorMessage);
-      } else {
-        await interaction.reply(errorMessage);
+      if (!isExpiredInteractionError(error)) {
+        await safeErrorReply(interaction, 'There was an error while executing this command!');
       }
     }
-  } else if (interaction.isAutocomplete()) {
+    return;
+  }
+
+  if (interaction.isAutocomplete()) {
     const command = (interaction.client as any).commands.get(interaction.commandName);
     if (command?.autocomplete) {
       try {
@@ -59,53 +55,63 @@ export async function execute(interaction: Interaction): Promise<void> {
         console.error(`Error in ${interaction.commandName} autocomplete:`, error);
       }
     }
-  } else if (interaction.isStringSelectMenu()) {
-    if (interaction.customId === 'break_duration') {
-      await handleBreakSelection(interaction);
-    } else if (interaction.customId === 'select_task') {
-      await handleTaskSelection(interaction);
-    } else if (interaction.customId === 'settings_flags_select') {
-      await handleSettingsSelectMenu(interaction);
+    return;
+  }
+
+  try {
+    if (interaction.isStringSelectMenu()) {
+      if (interaction.customId === 'break_duration') {
+        await handleBreakSelection(interaction);
+      } else if (interaction.customId === 'select_task') {
+        await handleTaskSelection(interaction);
+      } else if (interaction.customId === 'settings_flags_select') {
+        await handleSettingsSelectMenu(interaction);
+      }
+    } else if (interaction.isModalSubmit()) {
+      if (interaction.customId === 'custom_break_modal') {
+        await handleCustomBreakModal(interaction);
+      } else if (interaction.customId.startsWith('weekly_plan_modal:')) {
+        await handleWeeklyPlanModal(interaction);
+      } else if (interaction.customId.startsWith('status_')) {
+        await handleStatusModal(interaction);
+      } else if (interaction.customId.startsWith('config_')) {
+        await handleConfigModal(interaction);
+      } else if (interaction.customId.startsWith('settings_')) {
+        await handleSettingsModal(interaction);
+      } else if (interaction.customId.startsWith('habits_')) {
+        await handleHabitsModal(interaction);
+      } else if (interaction.customId.startsWith('notes_')) {
+        await handleNotesModal(interaction);
+      }
+    } else if (interaction.isButton()) {
+      if (interaction.customId.startsWith('timeout_review:')) {
+        await handleTimeoutReviewButton(interaction);
+      } else if (interaction.customId.startsWith('session_')) {
+        await handleSessionButton(interaction);
+      } else if (interaction.customId.startsWith('status_')) {
+        await handleStatusPageButton(interaction);
+      } else if (interaction.customId.startsWith('config_')) {
+        await handleConfigButton(interaction);
+      } else if (interaction.customId.startsWith('settings_')) {
+        await handleSettingsButton(interaction);
+      } else if (interaction.customId.startsWith('habits_')) {
+        await handleHabitsButton(interaction);
+      } else if (interaction.customId.startsWith('notes_')) {
+        await handleNotesButton(interaction);
+      } else if (interaction.customId.startsWith('stats:')) {
+        await handleStatsPageButton(interaction);
+      } else if (interaction.customId.startsWith('note:')) {
+        await handleNoteButton(interaction);
+      } else if (interaction.customId.startsWith('acct:')) {
+        await handleAccountabilityButton(interaction);
+      } else if (interaction.customId.startsWith('weekly_plan:')) {
+        await handleWeeklyPlanButton(interaction);
+      }
     }
-  } else if (interaction.isModalSubmit()) {
-    if (interaction.customId === 'custom_break_modal') {
-      await handleCustomBreakModal(interaction);
-    } else if (interaction.customId.startsWith('weekly_plan_modal:')) {
-      await handleWeeklyPlanModal(interaction);
-    } else if (interaction.customId.startsWith('status_')) {
-      await handleStatusModal(interaction);
-    } else if (interaction.customId.startsWith('config_')) {
-      await handleConfigModal(interaction);
-    } else if (interaction.customId.startsWith('settings_')) {
-      await handleSettingsModal(interaction);
-    } else if (interaction.customId.startsWith('habits_')) {
-      await handleHabitsModal(interaction);
-    } else if (interaction.customId.startsWith('notes_')) {
-      await handleNotesModal(interaction);
-    }
-  } else if (interaction.isButton()) {
-    if (interaction.customId.startsWith('timeout_review:')) {
-      await handleTimeoutReviewButton(interaction);
-    } else if (interaction.customId.startsWith('session_')) {
-      await handleSessionButton(interaction);
-    } else if (interaction.customId.startsWith('status_')) {
-      await handleStatusPageButton(interaction);
-    } else if (interaction.customId.startsWith('config_')) {
-      await handleConfigButton(interaction);
-    } else if (interaction.customId.startsWith('settings_')) {
-      await handleSettingsButton(interaction);
-    } else if (interaction.customId.startsWith('habits_')) {
-      await handleHabitsButton(interaction);
-    } else if (interaction.customId.startsWith('notes_')) {
-      await handleNotesButton(interaction);
-    } else if (interaction.customId.startsWith('stats:')) {
-      await handleStatsPageButton(interaction);
-    } else if (interaction.customId.startsWith('note:')) {
-      await handleNoteButton(interaction);
-    } else if (interaction.customId.startsWith('acct:')) {
-      await handleAccountabilityButton(interaction);
-    } else if (interaction.customId.startsWith('weekly_plan:')) {
-      await handleWeeklyPlanButton(interaction);
+  } catch (error) {
+    console.error('Error handling interaction component:', error);
+    if (!isExpiredInteractionError(error)) {
+      await safeErrorReply(interaction, '❌ Something went wrong while handling that action.');
     }
   }
 }

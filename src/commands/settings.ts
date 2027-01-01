@@ -718,6 +718,11 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     }
     return;
   }
+
+  await interaction.reply({
+    content: '❌ This settings form is outdated. Reopen `/settings`.',
+    flags: MessageFlags.Ephemeral,
+  }).catch(() => undefined);
 }
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {

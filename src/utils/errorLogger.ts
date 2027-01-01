@@ -43,6 +43,12 @@ export async function logError(
   context: string,
   dmAdmin: boolean = true
 ): Promise<void> {
+  // Expired/acknowledged interactions are a Discord timing artifact, not a bug.
+  const errorCode = (error as any)?.code ?? (error as any)?.rawError?.code;
+  if (errorCode === 10062 || errorCode === 40060) {
+    console.warn(`Ignored expired interaction error (${context}): ${error instanceof Error ? error.message : error}`);
+    return;
+  }
   const timestamp = new Date().toISOString();
   const errorMessage = error instanceof Error ? error.message : error;
   const stack = error instanceof Error ? error.stack : undefined;

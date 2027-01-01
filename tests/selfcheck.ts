@@ -1,6 +1,7 @@
 import assert from 'assert';
 import { NOTIFICATION_FEATURES, parseRouteInput } from '../src/services/notificationService';
 import { FEATURE_FLAGS } from '../src/utils/featureFlags';
+import { isExpiredInteractionError } from '../src/utils/interactionResponses';
 import { applyFailure, formatMinutesAsHHMM, parseHHMMToMinutes } from '../src/services/customHabitService';
 import {
   DEFAULT_ENV_WINDOW_MINUTES,
@@ -38,6 +39,13 @@ check('notification features are unique', () => {
   assert.ok(keys.includes('break_reminder'));
   assert.ok(keys.includes('session'));
   assert.ok(keys.includes('calendar'));
+});
+
+check('expired interaction errors are detected by code', () => {
+  assert.ok(isExpiredInteractionError({ code: 10062 }));
+  assert.ok(isExpiredInteractionError({ rawError: { code: 40060 } }));
+  assert.ok(!isExpiredInteractionError({ status: 503 }));
+  assert.ok(!isExpiredInteractionError(new Error('boom')));
 });
 
 check('feature flags fit in one select menu and have unique names', () => {

@@ -7,7 +7,12 @@ export const data = new SlashCommandBuilder()
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
-  await interaction.reply({ content: '🛑 Shutting down bot... Goodbye! 👋', flags: MessageFlags.Ephemeral });
+  try {
+    await interaction.reply({ content: '🛑 Shutting down bot... Goodbye! 👋', flags: MessageFlags.Ephemeral });
+  } catch (error) {
+    // Still shut down even if Discord could not deliver the acknowledgement.
+    console.warn('Could not reply to /shutdown interaction:', error);
+  }
   console.log(`🛑 Shutdown command issued by ${interaction.user.tag}`);
   setTimeout(() => void shutdownGracefully('shutdown command'), 1000);
 }

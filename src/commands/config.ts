@@ -238,6 +238,7 @@ export async function handleConfigModal(interaction: ModalSubmitInteraction): Pr
     config.reminderDelayMinutes = Math.floor(delay);
     if (/^none$/i.test(adminRaw)) {
       delete config.adminUserId;
+      setErrorLoggerAdmin(undefined);
     } else if (adminRaw) {
       config.adminUserId = adminRaw;
       setErrorLoggerAdmin(adminRaw);
@@ -313,7 +314,13 @@ export async function handleConfigModal(interaction: ModalSubmitInteraction): Pr
     config.guilds[guildId].googleCalendar![label] = { calendarId, userId };
     saveConfig(config);
     await interaction.reply({ content: `✅ Added calendar "${label}" for <@${userId}>.`, flags: MessageFlags.Ephemeral });
+    return;
   }
+
+  await interaction.reply({
+    content: '❌ This configuration form is outdated. Reopen `/config`.',
+    flags: MessageFlags.Ephemeral,
+  }).catch(() => undefined);
 }
 
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
