@@ -73,6 +73,8 @@ export interface UserStatsData {
   avgMinutesPerActiveDay: number;
   avgSessionsPerActiveDay: number;
   avgSessionsPerDay30: number;
+  accountabilityAlertsTotal: number;
+  accountabilityAlertsPerActiveDay: number;
   policy: { minMinutes: number; maxMinutes: number };
 }
 
@@ -154,6 +156,10 @@ export function round1(value: number): number {
 
 export function weekdayShort(index: number): string {
   return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][index] || '?';
+}
+
+export function averageAlertsPerActiveDay(totalAlerts: number, activeDays: number): number {
+  return activeDays > 0 ? totalAlerts / activeDays : 0;
 }
 
 async function getValidSessionsForUser(userId: string): Promise<ValidSessionRow[]> {
@@ -272,6 +278,12 @@ export async function getUserStatsData(userId: string, guildId?: string): Promis
   const totalBreakMinutes = breaks.reduce((sum, b) => sum + (b.break_duration_minutes || 0), 0);
   const activeDays = dailyMap.size;
   const completedSessions = completionCounts.finished;
+  const alertRow = await dbGet<{ count: number }>(
+    getDb(),
+    'SELECT COUNT(*) as count FROM accountability_alerts WHERE user_id = ?',
+    [userId]
+  );
+  const accountabilityAlertsTotal = Number(alertRow?.count || 0);
 
   return {
     timezone,
@@ -302,6 +314,8 @@ export async function getUserStatsData(userId: string, guildId?: string): Promis
     avgMinutesPerActiveDay: activeDays ? totalMinutes / activeDays : 0,
     avgSessionsPerActiveDay: activeDays ? sessions.length / activeDays : 0,
     avgSessionsPerDay30: sessionsLast30 / 30,
+    accountabilityAlertsTotal,
+    accountabilityAlertsPerActiveDay: averageAlertsPerActiveDay(accountabilityAlertsTotal, activeDays),
     policy,
   };
 }

@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 4.3.1
+**Version:** 4.4.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -16,22 +16,22 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🗓️ **Notion Calendar Integration**: Connect a read-only Notion database per user; when connected, Notion replaces Google Calendar as the tracked task source
 - 💡 **Voice Reminders**: Pings users 3–4 minutes after a scheduled task start (configurable) if they are not in the focus voice channel
 - ⚖️ **Calendar Change Justifications**: Detects deleted/renamed/rescheduled Google tasks and asks users to explain changes with `/justify`
-- 📊 **Daily Focus Summaries**: Per-user daily summary in a personal channel or private DMs with completed, unfinished, and missed tasks plus calendar changes
+- 📊 **Daily Focus Summaries**: Per-user daily summary in a personal channel or private DMs with completed, unfinished, and missed tasks, calendar changes, and the day's accountability alert count
 - 🗒️ **Fleeting Notes**: Personal notes with optional reminder dates; reminders are sent in DMs with clear/delay buttons
 - 🧑‍🤝‍🧑 **Server Names & Threads**: Uses server display names/nicknames with REST fallback, supports AI member lookup, and supports threads for summaries, notifications, AI chat, and session log channels
 - 🎯 **Custom Habit Tracker**: Per-user feature flag (`habitTrackingEnabled`) habit list with deadlines, streaks, optional proof-image verification, deterministic 5-minute grace, editing, and completion/removal by ID or name (with `/habits complete` autocomplete)
-- 📈 **Weekly Productivity Reviews**: Once per week (not daily), delivered in the same place as the daily summary, classifies productivity as improved / relatively unchanged / declined using configurable percentage or standard-deviation thresholds, with a graph for improvements
+- 📈 **Weekly Productivity Reviews**: Once per week on a configurable weekday (Monday–Sunday, default Monday), delivered in the same place as the daily summary, includes weekly accountability alert counts, classifies productivity as improved / relatively unchanged / declined using configurable percentage or standard-deviation thresholds, with a graph for improvements
 - 📝 **Weekly STOP / START / CONTINUE**: Included directly in the weekly productivity review with a button + form; requires at least one item per section, pings the next day if missing, and feeds back into the next review
 - ⚙️ **Config Command**: `/config` combines bot configuration, server setup, and Google Calendar management for admins
 - 🚩 **Feature Flags**: `/settings` page 2 lists and toggles **personal** features (habit tracker, voice reminders, justifications, weekly productivity reviews, self-regulation). Everything is **disabled by default**; each user opts in.
-- 🤝 **Accountability Partners**: Managed from `/status` with mutual partner links approved in DMs; invite/remove accepts Discord usernames, display names, mentions, or IDs with ambiguity feedback, plus configurable completion-rate, not-started, and habit-missed alerts
+- 🤝 **Accountability Partners**: Managed from `/settings` → Accountability (page 4) with mutual partner links approved in DMs; invite/remove accepts Discord usernames, display names, mentions, or IDs with ambiguity feedback, plus configurable completion-rate, not-started, and habit-missed alerts
 - 🔒 **Lockdown Mode**: Emergency productivity mode with stricter accountability thresholds for a set duration
-- 🧑‍💼 **Server Info**: `/status` page 3 reports server details and the bot's permissions
+- 🧑‍💼 **Server Info**: `/status` page 2 reports server details and the bot's permissions; `/status` page 1 also shows lockdown status
 - ☕ **Flowmodoro Break System**: Short (20%) or long (60%) breaks based on focus time, plus custom durations and break-end pings
-- 📈 **Progress & Statistics**: Today's task progress, paginated personal stats (streaks, averages, records, activity) and global daily stats
+- 📈 **Progress & Statistics**: Today's task progress, paginated personal stats (streaks, averages, records, activity, total accountability alerts and alerts per active day) and global daily stats
 - 🌐 **Per-User Timezones**: IANA timezone support for summaries, daily stats, habit cutoffs, calendar days, and `/session modify`
 - 🗄️ **Database Logging**: SQLite database for sessions, breaks, reminders, calendar changes, habits, and settings
-- 🤖 **AI Chatbot**: Ping the bot in any channel or thread and it replies using recent chat context and image attachments via OpenRouter; tools cover notes, productivity insights, daily summaries, progress, habits, accountability status, calendar tasks, and clearing focus session data
+- 🤖 **AI Chatbot**: Ping the bot in any channel or thread and it replies using recent chat context and image attachments via OpenRouter; tools cover notes, productivity insights, daily summaries, progress, habits, accountability status, calendar tasks, and clearing focus session data or accountability alerts
 - 🔐 **Admin Tools**: Server setup, calendar/Notion management, graceful shutdown, and centralized error logging
 - ☕ **Hourly Break Reminder**: Reminds you after 1 hour of focus (reset by breaks), configurable on/off from `/settings`
 - ⏪ **Timed-Out Session Review**: Starting a new session after a timeout asks whether to mark the old one finished, unfinished, or continue it
@@ -44,6 +44,15 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🧱 **Reliability**: WAL-mode SQLite with extra indexes and clean shutdown checkpoints, scheduler overlap guards, timer restoration for open sessions/breaks after restarts, and component-limit validation for Discord modals
 
 > **Removed features:** The token/gacha system and daily `/habits submit` tracker were removed; the custom habit tracker is the active habit system. Their code is preserved in [`archive/`](archive/README.md) for future reuse.
+
+## What's New in 4.4.0
+
+- **Accountability interface moved**: the entire accountability/lockdown page (partners, invites/removal, settings, alerts, lockdown start/stop) moved from `/status` to `/settings` → Accountability (page 4). `/status` now has two pages and page 1 shows lockdown status.
+- **Configurable weekly review day**: `/settings` → Summary & Productivity now accepts a weekly review day (Monday–Sunday, default Monday); weekly productivity reviews land on that user-local weekday at the summary time.
+- **STOP / START / CONTINUE ping fix**: the next-day reminder now only marks a prompt as pinged after delivery succeeds, so a failed send is retried instead of silently lost.
+- **Accountability alert metrics**: `/stats` shows total accountability alerts and alerts per active day; daily summaries include the day's alert count; weekly productivity reviews include last-7-days vs previous-7-days alert counts.
+- **AI alert clearing**: new `clear_accountability_alerts` tool clears the user's alert history (optionally by date range).
+- **Version bumped** to 4.4.0.
 
 ## What's New in 4.3.1
 
@@ -123,16 +132,16 @@ Pact uses button/form interfaces for consolidated commands and keeps only non-ov
 ### Interfaces
 
 - `/status [user]` - Multipage overview:
-  - Page 1: today's progress
-  - Page 2: accountability partners, settings, and lockdown state, with buttons to invite/remove partners, edit accountability settings, and start/stop lockdown
-  - Page 3: server information and permissions
+  - Page 1: today's progress and lockdown status
+  - Page 2: server information and permissions
 - `/config` - Admin interface:
   - Page 1: overview + **Server & Reminders** (reminder delay, error-log admin, focus voice channel, session log channel, optional debug-summary recipient), **AI Chatbot** (enabled, models, history, follow-ups), **Google Calendar** (add/remove)
   - Page 2: Connections — Google Calendar and Notion listings, plus the Google Calendar edit form and authorization link
 - `/settings` - Personal multipage interface (consolidated buttons — each opens one form editing several related settings):
-  - Page 1: overview + **Basics** (timezone and break reminder), **Summary & Productivity** (summary time and productivity thresholds), **Delivery** (DM or channel/thread per notification feature, including daily summary DM/channel). Channel/thread fields accept names, `<#id>` mentions, or IDs.
+  - Page 1: overview + **Basics** (timezone and break reminder), **Summary & Productivity** (summary time, weekly review day, and productivity thresholds), **Delivery** (DM or channel/thread per notification feature, including daily summary DM/channel). Channel/thread fields accept names, `<#id>` mentions, or IDs.
   - Page 2: feature flags multi-select dropdown + prebuilt habit buttons when their flags are enabled (**Heart coherence**, **Environment**, **Add example photo**).
   - Page 3: **Notion** (connect, or disconnect by leaving the database ID empty) and **Reality Calendar**.
+  - Page 4: **Accountability & Lockdown** — partners, pending invites, accountability settings/alerts, and start/stop lockdown buttons.
 - `/habits` - Habit tracker interface with add/edit/complete/remove buttons and forms
 - `/notes` - Fleeting notes interface with add/edit/complete/delete/clear-completed buttons and forms
 
@@ -281,11 +290,11 @@ Prebuilt habits require the **Habit tracker** feature flag (`habitTrackingEnable
 
 ### Weekly Productivity Reviews & Self-Regulation
 
-Once every 7 days at the user's summary time (or 20:00 local), the bot compares the last 7 days with the previous 7 days and delivers the review in the **same place as the daily summary** (private DMs when enabled, otherwise the configured channel or thread):
+Once per week on the configured weekday (Monday–Sunday, default Monday) at the user's summary time (or 20:00 local), the bot compares the last 7 days with the previous 7 days and delivers the review in the **same place as the daily summary** (private DMs when enabled, otherwise the configured channel or thread). Set the day in `/settings` → Summary & Productivity:
 
-- Metrics include total focus minutes, average session length, session count, and active days
+- Metrics include total focus minutes, average session length, session count, active days, and accountability alerts (last 7 days vs previous 7 days)
 - Classification uses total focus-minute change vs. a neutral band:
-  - **Percent mode (default):** ±10% of the average weekly total focus minutes, configurable with `/settings productivity`
+  - **Percent mode (default):** ±10% of the average weekly total focus minutes, configurable in `/settings` → Summary & Productivity
   - **Stdev mode:** `stdev_multiplier × standard deviation` of daily focus minutes across the 14-day window
 - **Improved** → green review with a 14-day graph
 - **Relatively unchanged** → amber review for changes within the neutral band
@@ -307,13 +316,15 @@ Once every 7 days at the user's summary time (or 20:00 local), the bot compares 
   - **Completion rate** below threshold at the daily check time
   - **Habit missed** (optional) when active custom habits with deadlines are not completed after deadline + 5 minutes
 - Alerts go to the user and all accepted accountability partners, deduplicated per task/day
+- Alert history is retained for `/stats` (total alerts and alerts per active day), daily summaries (today's alerts), and weekly reviews (weekly alerts)
+- Accountability settings, partner invites, and lockdown controls live in `/settings` → Accountability (page 4)
 - Lockdown forces 100% completion, 1-minute grace, and `[LOCKDOWN]` alerts; expires automatically
 
 ### AI Chatbot
 
 Ping the bot in any channel or thread. It reads recent channel history and image attachments from the trigger message.
 
-**AI task tools:** `add_fleeting_note`, `list_fleeting_notes`, `clear_fleeting_notes`, `update_fleeting_note`, `get_productivity_insights`, `get_focus_progress`, `get_today_calendar_tasks`, `get_upcoming_calendar_tasks`, `get_daily_summary`, `get_habit_insights`, `find_server_members` (look up server display names/usernames/IDs), `get_accountability_status` (includes partner display names), `clear_session_data` (deletes the user's sessions/breaks/reminders, optionally within a date range; full clears also reset weekly review state), `add_habit`, `list_habits`, `complete_habit`, `remove_habit`. All tools are user-scoped.
+**AI task tools:** `add_fleeting_note`, `list_fleeting_notes`, `clear_fleeting_notes`, `update_fleeting_note`, `get_productivity_insights`, `get_focus_progress`, `get_today_calendar_tasks`, `get_upcoming_calendar_tasks`, `get_daily_summary`, `get_habit_insights`, `find_server_members` (look up server display names/usernames/IDs), `get_accountability_status` (includes partner display names), `clear_accountability_alerts` (clears accountability alert history, optionally by date range), `clear_session_data` (deletes the user's sessions/breaks/reminders, optionally within a date range; full clears also reset weekly review state), `add_habit`, `list_habits`, `complete_habit`, `remove_habit`. All tools are user-scoped.
 
 - The bot reads this README as documentation context
 - Chat history is read on demand from Discord, not stored
@@ -359,7 +370,7 @@ All optional features are **off by default**. Each user chooses what to enable; 
 | `voiceReminderEnabled` | Ping when a calendar/Notion task starts and you are not in the focus channel |
 | `calendarJustificationsEnabled` | Ask you to explain same-day calendar changes with `/justify` |
 | `productivityReviewEnabled` | Improved/unchanged/declined weekly report with STOP / START / CONTINUE |
-| `selfRegulationEnabled` | Show the self-regulation section/button in weekly reviews and ping you the next day if missing |
+| `selfRegulationEnabled` | Show the self-regulation section/button in weekly reviews and ping you the next day if missing (failed pings retry) |
 | `habitTrackingEnabled` | Habit tracker (`/habits`) with toggleable prebuilt habits (heart coherence, environment optimization) |
 | `breakReasonsEnabled` | Ask for and record a break reason whenever a break starts |
 
@@ -411,7 +422,7 @@ The flags are stored per Discord user in `user_feature_flags`; old server-wide f
 
 ## Database Schema
 
-SQLite tables include: `sessions`, `breaks` (now with `reason`/`reason_pending`), `pending_env_photos`, `pending_env_examples`, `reminders`, `user_stats`, `user_settings` (summary time/channel, timezone, `last_productivity_review_date`, productivity threshold mode/percent/stdev multiplier), `calendar_changes`, `fleeting_notes`, `accountability_settings`, `accountability_links`, `accountability_alerts`, `habit_system_settings`, `habit_definitions` (now with `kind` and `config` for prebuilt habits), `habit_completions`, `weekly_self_regulation`, `self_regulation_prompts`, `notification_routes`, `reality_calendars`, and `user_feature_flags`. Existing databases are migrated automatically at startup.
+SQLite tables include: `sessions`, `breaks` (now with `reason`/`reason_pending`), `pending_env_photos`, `pending_env_examples`, `reminders`, `user_stats`, `user_settings` (summary time/channel, timezone, `last_productivity_review_date`, `productivity_review_day`, productivity threshold mode/percent/stdev multiplier), `calendar_changes`, `fleeting_notes`, `accountability_settings`, `accountability_links`, `accountability_alerts`, `habit_system_settings`, `habit_definitions` (now with `kind` and `config` for prebuilt habits), `habit_completions`, `weekly_self_regulation`, `self_regulation_prompts`, `notification_routes`, `reality_calendars`, and `user_feature_flags`. Existing databases are migrated automatically at startup.
 
 Legacy token/gacha/submission tables are no longer created by new installs; existing databases may still contain them. Their schema is archived in [`archive/db/legacy_habit_tables.sql`](archive/db/legacy_habit_tables.sql).
 

@@ -13,9 +13,9 @@ const SECTIONS: Array<{ name: string; value: string }> = [
   {
     name: 'Interfaces',
     value: [
-      '`/status [user]` — multipage progress, accountability/lockdown, and server overview with action buttons',
+      '`/status [user]` — multipage progress (with lockdown status) and server overview',
       '`/config` — admin configuration: server & reminders, AI chatbot, and calendar connections',
-      '`/settings` — personal settings: basics, summary & productivity, delivery, feature flags & prebuilt habits, integrations',
+      '`/settings` — personal settings: basics, summary & productivity, delivery, flags & prebuilt habits, integrations, accountability & lockdown',
       '`/habits` — habit tracker interface with add/edit/complete/remove forms',
       '`/notes` — notes interface with add/edit/complete/delete buttons',
     ].join('\n'),

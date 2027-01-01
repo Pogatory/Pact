@@ -3,14 +3,17 @@ import { getDb } from '../database/db';
 import { dbAll, dbRun } from '../database/helpers';
 import { isFeatureEnabled } from '../utils/featureFlags';
 import {
+  addDaysToDateKey,
   getDateKeyInTimeZone,
   getMinutesOfDayInTimeZone,
+  getTimeZoneParts,
   normalizeHHMM,
   resolveTimeZone,
+  zonedDateTimeToUtcForDateKey,
 } from '../utils/timezone';
 import { getUserStatsData, round1, standardDeviation } from './statsService';
 import { renderDailyActivityChart } from './chartService';
-import { sendDirectMessage } from './accountabilityService';
+import { getAccountabilityAlertCount, sendDirectMessage } from './accountabilityService';
 import { sendToSummaryPlace } from './summaryService';
 import {
   buildPlanButtonRow,
@@ -23,12 +26,23 @@ type Trend = 'improved' | 'unchanged' | 'declined';
 
 let reviewRunning = false;
 
-function daysBetweenDateKeys(olderKey: string, newerKey: string): number {
-  const [oy, om, od] = olderKey.split('-').map(Number);
-  const [ny, nm, nd] = newerKey.split('-').map(Number);
-  const older = Date.UTC(oy, om - 1, od);
-  const newer = Date.UTC(ny, nm - 1, nd);
-  return Math.round((newer - older) / (24 * 60 * 60 * 1000));
+export const REVIEW_DAYS = [
+  'sunday',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+] as const;
+
+export function parseReviewDay(value?: string | null): string | null {
+  const normalized = String(value ?? '').trim().toLowerCase();
+  return (REVIEW_DAYS as readonly string[]).includes(normalized) ? normalized : null;
+}
+
+export function resolveReviewDay(value?: string | null): string {
+  return parseReviewDay(value) ?? 'monday';
 }
 
 function resolveThreshold(
@@ -91,8 +105,12 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
         const [rh, rm] = reviewTime.split(':').map(Number);
         if (currentMinutes < rh * 60 + rm) continue;
 
+        const reviewDay = resolveReviewDay(settings.productivity_review_day);
+        const weekday = REVIEW_DAYS[getTimeZoneParts(now, timezone).weekday];
+        if (weekday !== reviewDay) continue;
+
         const lastReview = settings.last_productivity_review_date as string | undefined;
-        if (lastReview && daysBetweenDateKeys(lastReview, todayKey) < 7) continue;
+        if (lastReview === todayKey) continue;
 
         const stats = await getUserStatsData(settings.user_id, settings.guild_id);
         const saveReviewDate = () =>
@@ -119,6 +137,13 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
         const prev7ActiveDays = prev7.filter(entry => entry.minutes > 0).length;
         const last7AvgSession = last7Sessions > 0 ? last7Minutes / last7Sessions : 0;
         const prev7AvgSession = prev7Sessions > 0 ? prev7Minutes / prev7Sessions : 0;
+        const last7Start = zonedDateTimeToUtcForDateKey(last7[0].dateKey, 0, 0, timezone);
+        const prev7Start = zonedDateTimeToUtcForDateKey(prev7[0].dateKey, 0, 0, timezone);
+        const tomorrowStart = zonedDateTimeToUtcForDateKey(addDaysToDateKey(todayKey, 1), 0, 0, timezone);
+        const [last7Alerts, prev7Alerts] = await Promise.all([
+          getAccountabilityAlertCount(settings.user_id, last7Start, tomorrowStart),
+          getAccountabilityAlertCount(settings.user_id, prev7Start, last7Start),
+        ]);
 
         const diff = last7Minutes - prev7Minutes;
         const threshold = resolveThreshold(
@@ -169,6 +194,11 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
           {
             name: 'Active days',
             value: `Last 7 days: ${last7ActiveDays} • Previous 7 days: ${prev7ActiveDays}`,
+            inline: false,
+          },
+          {
+            name: 'Accountability alerts',
+            value: `Last 7 days: ${last7Alerts} • Previous 7 days: ${prev7Alerts}`,
             inline: false,
           },
         ];
@@ -225,7 +255,7 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
             .setDescription(
               `${mention} recent productivity declined compared with the previous week ` +
                 `(threshold: ${threshold.description}).\n` +
-                'Suggested action: start a lockdown from `/status` (Start Lockdown) and refocus on the next scheduled task.'
+                'Suggested action: start a lockdown from `/settings` → Accountability (Start Lockdown) and refocus on the next scheduled task.'
             )
             .addFields(fields)
             .setTimestamp();
@@ -251,7 +281,8 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
             `Avg session: ${round1(prev7AvgSession)} -> ${round1(last7AvgSession)} min\n` +
             `Sessions: ${prev7Sessions} -> ${last7Sessions}\n` +
             `Active days: ${prev7ActiveDays} -> ${last7ActiveDays}\n` +
-            `Suggested action: start a lockdown from \`/status\` (Start Lockdown) and refocus on the next scheduled task.`;
+            `Accountability alerts: ${prev7Alerts} -> ${last7Alerts}\n` +
+            `Suggested action: start a lockdown from \`/settings\` → Accountability (Start Lockdown) and refocus on the next scheduled task.`;
           for (const partner of Array.from(new Set(partners.map(p => p.partner_user_id)))) {
             await sendDirectMessage(client, partner, partnerContent);
           }

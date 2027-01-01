@@ -81,7 +81,9 @@ function buildOverviewEmbed(
         inline: true,
       },
       { name: '🥇 Longest Session', value: `${data.longestMinutes} min`, inline: true },
-      { name: '🗓️ Active Days', value: `${data.activeDays}`, inline: true }
+      { name: '🗓️ Active Days', value: `${data.activeDays}`, inline: true },
+      { name: '⚠️ Accountability Alerts', value: `${data.accountabilityAlertsTotal} total`, inline: true },
+      { name: '⚠️ Alerts / Active Day', value: `${round1(data.accountabilityAlertsPerActiveDay)}`, inline: true }
     );
 
   if (avatarUrl) embed.setThumbnail(avatarUrl);

@@ -188,6 +188,21 @@ export function getAiToolDefinitions(): any[] {
     {
       type: 'function',
       function: {
+        name: 'clear_accountability_alerts',
+        description:
+          'Clear the current user\'s accountability alert history (bad-behavior alerts), optionally only alerts from/after a date or up to a date. Only call this when the user explicitly asks to clear/delete/reset accountability alerts.',
+        parameters: {
+          type: 'object',
+          properties: {
+            from: { type: 'string', description: 'Optional start date/time (inclusive), e.g. "2026-01-02"' },
+            to: { type: 'string', description: 'Optional end date/time (inclusive for date-only values)' },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
         name: 'remove_habit',
         description: 'Remove (deactivate) one of the current user\'s custom habits by ID or exact name.',
         parameters: {
@@ -759,6 +774,35 @@ export async function executeAiTool(
         lockdownActive: isLockdownActive(settings),
         lockdownUntil: settings.lockdownUntil,
         partners,
+      });
+    }
+
+    if (name === 'clear_accountability_alerts') {
+      const timezone = await getUserTimeZone(userId, guildId || undefined);
+      const from = parseFilterDate(args?.from, timezone, false);
+      const to = parseFilterDate(args?.to, timezone, true);
+      if (!from.ok) return JSON.stringify({ error: 'Invalid from date/time' });
+      if (!to.ok) return JSON.stringify({ error: 'Invalid to date/time' });
+      const filters = ['user_id = ?'];
+      const params: any[] = [userId];
+      if (from.iso) {
+        filters.push('datetime(sent_at) >= datetime(?)');
+        params.push(from.iso);
+      }
+      if (to.iso) {
+        filters.push('datetime(sent_at) < datetime(?)');
+        params.push(to.iso);
+      }
+      const result = await dbRun(
+        db,
+        `DELETE FROM accountability_alerts WHERE ${filters.join(' AND ')}`,
+        params
+      );
+      return JSON.stringify({
+        ok: true,
+        cleared: result.changes,
+        from: from.iso ?? null,
+        to: to.iso ?? null,
       });
     }
 

@@ -15,13 +15,20 @@ import {
   MessageFlags,
 } from 'discord.js';
 import { getDb } from '../database/db';
-import { dbGet, dbRun } from '../database/helpers';
+import { dbAll, dbGet, dbRun } from '../database/helpers';
 import { extractNotionDatabaseId, getNotionDatabaseSchema, getNotionToken } from '../services/notionService';
+import {
+  ensureAccountabilitySettings,
+  getAccountabilitySettings,
+  isLockdownActive,
+  upsertAccountabilitySettings,
+} from '../services/accountabilityService';
 import { cancelBreakReminder, refreshBreakReminder } from '../services/sessionService';
 import { buildTextInput, clip } from '../utils/discordComponents';
 import { FEATURE_FLAGS, getUserFeatureFlags, setFeatureEnabled, type FeatureFlagName } from '../utils/featureFlags';
 import { loadConfig, saveConfig } from '../utils/config';
-import { isValidTimeZone, normalizeHHMM } from '../utils/timezone';
+import { formatNoteDateTime, parseDurationMinutes } from '../utils/timeParsing';
+import { getUserTimeZone, isValidTimeZone, normalizeHHMM } from '../utils/timezone';
 import {
   NOTIFICATION_FEATURES,
   getNotificationRoutes,
@@ -47,12 +54,13 @@ import {
   startEnvExampleCapture,
 } from '../services/prebuiltHabitService';
 import { parseHabitConfig, parseHHMMToMinutes } from '../services/customHabitService';
+import { parseReviewDay, resolveReviewDay } from '../services/productivityReviewService';
 
-const PAGE_COUNT = 3;
+const PAGE_COUNT = 4;
 
 export const data = new SlashCommandBuilder()
   .setName('settings')
-  .setDescription('Personal settings: basics, summary, delivery, feature flags, prebuilt habits, and integrations');
+  .setDescription('Personal settings: basics, summary, delivery, flags, prebuilt habits, integrations, and accountability');
 
 const textField = (id: string, label: string, required = false, value?: string) =>
   new ActionRowBuilder<TextInputBuilder>().addComponents(
@@ -100,6 +108,96 @@ async function resolveVoiceChannelByName(
   return id;
 }
 
+async function buildAccountabilityPage(userId: string, guildId: string): Promise<EmbedBuilder> {
+  const db = getDb();
+  const timezone = await getUserTimeZone(userId, guildId);
+  const settings = await getAccountabilitySettings(userId, guildId);
+  const links = await dbAll<any>(
+    db,
+    `SELECT * FROM accountability_links WHERE (user_id = ? OR partner_user_id = ?) AND status IN ('pending', 'accepted')`,
+    [userId, userId]
+  );
+  const accepted = new Set<string>();
+  const incoming: string[] = [];
+  const outgoing: string[] = [];
+  for (const link of links) {
+    if (link.status === 'accepted') accepted.add(link.user_id === userId ? link.partner_user_id : link.user_id);
+    else if (link.partner_user_id === userId) incoming.push(link.user_id);
+    else outgoing.push(link.partner_user_id);
+  }
+  const lockdownActive = settings ? isLockdownActive(settings) : false;
+  return new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle('🤝 Accountability, Lockdown & Invites')
+    .setDescription('Use the buttons below to invite/remove partners, edit settings, or toggle lockdown.')
+    .addFields(
+      { name: 'Partners', value: accepted.size ? Array.from(accepted).map(id => `<@${id}>`).join(', ') : 'None' },
+      {
+        name: 'Pending',
+        value: [
+          incoming.length ? `Incoming: ${incoming.map(id => `<@${id}>`).join(', ')}` : null,
+          outgoing.length ? `Outgoing: ${outgoing.map(id => `<@${id}>`).join(', ')}` : null,
+        ].filter(Boolean).join('\n') || 'None',
+      },
+      {
+        name: 'Settings',
+        value: settings
+          ? [
+              `Enabled: ${settings.enabled ? 'yes' : 'no'}`,
+              `Completion target: ${settings.completionThreshold}%`,
+              `Start grace: ${settings.startGraceMinutes} min`,
+              `Daily check: ${settings.dailyCheckTime} (${timezone})`,
+              `Not-started alerts: ${settings.notStartedEnabled ? 'on' : 'off'}`,
+              `Completion alerts: ${settings.completionRateEnabled ? 'on' : 'off'}`,
+              `Habit missed alerts: ${settings.habitMissedEnabled ? 'on' : 'off'}`,
+            ].join('\n')
+          : 'Not configured yet — use the Settings button.',
+      },
+      {
+        name: 'Lockdown',
+        value: lockdownActive && settings?.lockdownUntil
+          ? `Active until ${formatNoteDateTime(settings.lockdownUntil, timezone)}`
+          : 'Off',
+      }
+    )
+    .setTimestamp();
+}
+
+async function resolvePartnerMatches(
+  interaction: ButtonInteraction | ModalSubmitInteraction,
+  input: string,
+  candidateIds: string[] = []
+): Promise<string[]> {
+  const cleaned = input.trim().replace(/^<@!?(\d+)>$/, '$1');
+  if (!cleaned) return [];
+  if (/^\d{15,25}$/.test(cleaned)) return [cleaned];
+  const query = cleaned.replace(/^@/, '').toLowerCase();
+  const matches = (user: { id: string; username: string; globalName?: string | null }, displayName?: string | null) =>
+    [user.username, user.globalName, displayName]
+      .filter((name): name is string => Boolean(name))
+      .some(name => name.toLowerCase() === query);
+  const found = new Set<string>();
+  for (const id of candidateIds) {
+    const user = await interaction.client.users.fetch(id).catch(() => null);
+    if (user && !user.bot && matches(user)) found.add(user.id);
+  }
+  const guild = interaction.guild;
+  if (guild) {
+    const members = await guild.members.fetch({ query, limit: 25 }).catch(() => null);
+    if (members) {
+      for (const member of members.values()) {
+        if (!member.user.bot && matches(member.user, member.displayName)) found.add(member.user.id);
+      }
+    }
+  }
+  return Array.from(found);
+}
+
+function ambiguousPartnerReply(ids: string[]): string {
+  const list = ids.slice(0, 10).map(id => `<@${id}>`).join(', ');
+  return `Multiple users matched: ${list}. Please use their Discord ID.`;
+}
+
 export async function buildSettingsPage(
   interaction:
     | ChatInputCommandInteraction
@@ -138,6 +236,7 @@ export async function buildSettingsPage(
           name: 'Break reminder & productivity',
           value: [
             `Break reminder: ${breakReminderEnabled ? 'On' : 'Off'}`,
+            `Weekly review day: ${resolveReviewDay(settings?.productivity_review_day).replace(/^./, c => c.toUpperCase())}`,
             `Productivity threshold: ${settings?.productivity_threshold_mode === 'stdev' ? 'stdev' : 'percent'} • ` +
               `${settings?.productivity_threshold_percent ?? 10}% • x${settings?.productivity_threshold_stdev_multiplier ?? 1}`,
           ].join('\n'),
@@ -178,7 +277,7 @@ export async function buildSettingsPage(
           '\n\n_Prebuilt habits are per server and available when the Habit tracker flag is enabled._'
       )
       .setFooter({ text: `Page 2 / ${PAGE_COUNT} • /settings` });
-  } else {
+  } else if (safePage === 2) {
     const notion = Object.entries(guildConfig?.notionCalendar ?? {});
     const reality = await getRealityCalendar(userId);
     embed = new EmbedBuilder()
@@ -203,6 +302,10 @@ export async function buildSettingsPage(
         }
       )
       .setFooter({ text: `Page 3 / ${PAGE_COUNT} • /settings` });
+  } else {
+    const acctGuildId = interaction.guildId ?? settings?.guild_id ?? 'dm';
+    embed = await buildAccountabilityPage(userId, acctGuildId);
+    embed.setFooter({ text: `Page 4 / ${PAGE_COUNT} • /settings` });
   }
 
   if (safePage === 1) {
@@ -304,11 +407,24 @@ export async function buildSettingsPage(
     if (prebuiltButtons.length) {
       rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...prebuiltButtons));
     }
-  } else {
+  } else if (safePage === 2) {
     rows.push(
       new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId('settings_edit_notion').setLabel('Notion').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('settings_edit_reality').setLabel('Reality Calendar').setStyle(ButtonStyle.Primary)
+      )
+    );
+  } else {
+    rows.push(
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId('settings_invite').setLabel('Invite Partner').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('settings_remove_partner').setLabel('Remove Partner').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId('settings_acct_settings').setLabel('Settings').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('settings_acct_alerts').setLabel('Alerts').setStyle(ButtonStyle.Primary)
+      ),
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId('settings_lockdown_start').setLabel('Start Lockdown').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId('settings_lockdown_stop').setLabel('Stop Lockdown').setStyle(ButtonStyle.Secondary)
       )
     );
   }
@@ -345,6 +461,21 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
     return;
   }
 
+  if (interaction.customId === 'settings_lockdown_stop') {
+    const settingsRow = await getUserSettings(userId);
+    const acctGuildId = interaction.guildId ?? settingsRow?.guild_id ?? 'dm';
+    const acctSettings = await getAccountabilitySettings(userId, acctGuildId);
+    if (!acctSettings || (!acctSettings.lockdownUntil && !acctSettings.lockdownStartedAt)) {
+      await interaction.reply({ content: 'Lockdown is already off.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    acctSettings.lockdownUntil = null;
+    acctSettings.lockdownStartedAt = null;
+    await upsertAccountabilitySettings(acctSettings);
+    await interaction.update(await buildSettingsPage(interaction, userId, 3));
+    return;
+  }
+
   const settings = await getUserSettings(userId);
   const modal = new ModalBuilder();
 
@@ -360,7 +491,8 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
       textField('time', 'Daily summary time HH:MM (blank keeps current)', false, settings?.daily_summary_time || '18:00'),
       textField('mode', 'Productivity threshold mode (percent/stdev)', false, settings?.productivity_threshold_mode || 'percent'),
       textField('percent', 'Productivity percent threshold (default 10)', false, String(settings?.productivity_threshold_percent ?? 10)),
-      textField('stdev_multiplier', 'Productivity stdev multiplier (default 1)', false, String(settings?.productivity_threshold_stdev_multiplier ?? 1))
+      textField('stdev_multiplier', 'Productivity stdev multiplier (default 1)', false, String(settings?.productivity_threshold_stdev_multiplier ?? 1)),
+      textField('review_day', 'Weekly review day (Monday-Sunday)', false, resolveReviewDay(settings?.productivity_review_day))
     );
   } else if (interaction.customId === 'settings_edit_delivery') {
     const routes = await getNotificationRoutes(userId);
@@ -410,6 +542,54 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
       textField('mode', 'Mode: every or daily', false, config.mode === 'every' ? 'every' : 'daily'),
       textField('window', 'Minutes to submit the photo (default 10)', false, String(config.windowMinutes ?? envWindowMinutes({ mode: 'daily', examples: [] }))),
       textField('clear_examples', 'Clear example photos (true/false)', false, 'false')
+    );
+  } else if (interaction.customId === 'settings_invite') {
+    modal.setCustomId('settings_invite_modal').setTitle('Invite Accountability Partner');
+    modal.addComponents(
+      new ActionRowBuilder<TextInputBuilder>().addComponents(
+        buildTextInput({ id: 'user_id', label: 'Partner Discord name or ID', required: true, style: TextInputStyle.Short })
+      )
+    );
+  } else if (interaction.customId === 'settings_remove_partner') {
+    modal.setCustomId('settings_remove_partner_modal').setTitle('Remove Accountability Partner');
+    modal.addComponents(
+      new ActionRowBuilder<TextInputBuilder>().addComponents(
+        buildTextInput({ id: 'user_id', label: 'Partner Discord name or ID', required: true, style: TextInputStyle.Short })
+      )
+    );
+  } else if (interaction.customId === 'settings_acct_settings') {
+    const acctGuildId = interaction.guildId ?? settings?.guild_id ?? 'dm';
+    const acctSettings = await ensureAccountabilitySettings(userId, acctGuildId);
+    modal.setCustomId('settings_acct_modal').setTitle('Accountability Settings');
+    const field = (id: string, label: string, value: string, required = false) =>
+      new ActionRowBuilder<TextInputBuilder>().addComponents(
+        buildTextInput({ id, label, value, required, style: TextInputStyle.Short })
+      );
+    modal.addComponents(
+      field('enabled', 'Enabled (true/false)', String(acctSettings.enabled)),
+      field('threshold', 'Completion threshold (0-100)', String(acctSettings.completionThreshold)),
+      field('grace', 'Start grace minutes', String(acctSettings.startGraceMinutes)),
+      field('daily_check', 'Daily check time (HH:MM)', acctSettings.dailyCheckTime)
+    );
+  } else if (interaction.customId === 'settings_acct_alerts') {
+    const acctGuildId = interaction.guildId ?? settings?.guild_id ?? 'dm';
+    const acctSettings = await ensureAccountabilitySettings(userId, acctGuildId);
+    modal.setCustomId('settings_alerts_modal').setTitle('Accountability Alerts');
+    const field = (id: string, label: string, value: string) =>
+      new ActionRowBuilder<TextInputBuilder>().addComponents(
+        buildTextInput({ id, label, value, required: true, style: TextInputStyle.Short })
+      );
+    modal.addComponents(
+      field('not_started', 'Not-started alerts (true/false)', String(acctSettings.notStartedEnabled)),
+      field('completion_rate', 'Completion alerts (true/false)', String(acctSettings.completionRateEnabled)),
+      field('habit_missed', 'Habit missed alerts (true/false)', String(acctSettings.habitMissedEnabled))
+    );
+  } else if (interaction.customId === 'settings_lockdown_start') {
+    modal.setCustomId('settings_lockdown_modal').setTitle('Start Lockdown');
+    modal.addComponents(
+      new ActionRowBuilder<TextInputBuilder>().addComponents(
+        buildTextInput({ id: 'duration', label: 'Duration (e.g. 2h, 90m, 1d)', required: true, style: TextInputStyle.Short })
+      )
     );
   } else {
     await interaction.reply({ content: 'Unknown settings action.', flags: MessageFlags.Ephemeral });
@@ -521,27 +701,36 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     }
     const nextPercent = percentRaw ? percent : Number(current?.productivity_threshold_percent ?? 10);
     const nextMultiplier = multiplierRaw ? multiplier : Number(current?.productivity_threshold_stdev_multiplier ?? 1);
+    const reviewDayRaw = field('review_day');
+    const parsedReviewDay = parseReviewDay(reviewDayRaw);
+    if (reviewDayRaw && !parsedReviewDay) {
+      await interaction.reply({ content: '❌ Review day must be a weekday name (Monday-Sunday).', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const reviewDay = parsedReviewDay ?? resolveReviewDay(current?.productivity_review_day);
 
     await dbRun(
       db,
       `INSERT INTO user_settings
-         (user_id, guild_id, daily_summary_time, productivity_threshold_mode,
+         (user_id, guild_id, daily_summary_time, productivity_review_day, productivity_threshold_mode,
           productivity_threshold_percent, productivity_threshold_stdev_multiplier, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(user_id) DO UPDATE SET
          guild_id = COALESCE(excluded.guild_id, user_settings.guild_id),
          daily_summary_time = excluded.daily_summary_time,
+         productivity_review_day = excluded.productivity_review_day,
          productivity_threshold_mode = excluded.productivity_threshold_mode,
          productivity_threshold_percent = excluded.productivity_threshold_percent,
          productivity_threshold_stdev_multiplier = excluded.productivity_threshold_stdev_multiplier,
          updated_at = datetime('now')`,
-      [userId, guildId ?? current?.guild_id ?? 'dm', time, mode, nextPercent, nextMultiplier]
+      [userId, guildId ?? current?.guild_id ?? 'dm', time, reviewDay, mode, nextPercent, nextMultiplier]
     );
 
     await interaction.reply({
       content:
         `✅ Summary & productivity updated.\nTime: ${time}\n` +
-        `Productivity: ${mode}, ${nextPercent}%, x${nextMultiplier}`,
+        `Productivity: ${mode}, ${nextPercent}%, x${nextMultiplier}\n` +
+        `Weekly review day: ${reviewDay.replace(/^./, c => c.toUpperCase())}`,
       flags: MessageFlags.Ephemeral,
     });
     return;
@@ -716,6 +905,163 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     } catch (error: any) {
       await interaction.reply({ content: `❌ Could not connect Notion database: ${error.message}`, flags: MessageFlags.Ephemeral });
     }
+    return;
+  }
+
+  if (interaction.customId === 'settings_invite_modal') {
+    if (!guildId) {
+      await interaction.reply({ content: '❌ Accountability partners are managed inside a server.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const matches = await resolvePartnerMatches(interaction, interaction.fields.getTextInputValue('user_id'));
+    if (matches.length > 1) {
+      await interaction.reply({ content: ambiguousPartnerReply(matches), flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const targetId = matches[0];
+    const target = targetId ? await interaction.client.users.fetch(targetId).catch(() => null) : null;
+    if (!target || target.bot || target.id === userId) {
+      await interaction.reply({ content: 'Could not find that user by name or ID in this server.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const existing = await dbGet<any>(
+      db,
+      `SELECT * FROM accountability_links WHERE status = 'accepted' AND ((user_id = ? AND partner_user_id = ?) OR (user_id = ? AND partner_user_id = ?))`,
+      [userId, target.id, target.id, userId]
+    );
+    if (existing) {
+      await interaction.reply({ content: `<@${target.id}> is already your accountability partner.`, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    await dbRun(
+      db,
+      `INSERT INTO accountability_links (user_id, partner_user_id, requested_by, guild_id, status, created_at, accepted_at)
+       VALUES (?, ?, ?, ?, 'pending', ?, NULL)
+       ON CONFLICT(user_id, partner_user_id) DO UPDATE SET requested_by = excluded.requested_by, guild_id = excluded.guild_id, status = 'pending', created_at = excluded.created_at, accepted_at = NULL`,
+      [userId, target.id, userId, guildId, nowIso]
+    );
+    const link = await dbGet<{ id: number }>(db, 'SELECT id FROM accountability_links WHERE user_id = ? AND partner_user_id = ?', [userId, target.id]);
+    if (!link) return;
+    const embed = new EmbedBuilder()
+      .setColor(0x5865f2)
+      .setTitle('Accountability partner request')
+      .setDescription(`<@${userId}> wants you to be their accountability partner in **${interaction.guild?.name ?? 'this server'}**.`);
+    const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(`acct:accept:${link.id}`).setLabel('Accept').setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(`acct:decline:${link.id}`).setLabel('Decline').setStyle(ButtonStyle.Danger)
+    );
+    try {
+      await target.send({ embeds: [embed], components: [buttons] });
+    } catch {
+      await dbRun(db, 'DELETE FROM accountability_links WHERE id = ?', [link.id]);
+      await interaction.reply({ content: `Could not DM <@${target.id}>. They need to allow DMs.`, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    await ensureAccountabilitySettings(userId, guildId);
+    await interaction.reply({ content: `Sent an accountability partner request to <@${target.id}>.`, flags: MessageFlags.Ephemeral });
+    return;
+  }
+
+  if (interaction.customId === 'settings_remove_partner_modal') {
+    const links = await dbAll<any>(db, 'SELECT user_id, partner_user_id FROM accountability_links WHERE user_id = ? OR partner_user_id = ?', [userId, userId]);
+    const candidates = Array.from(new Set(links.flatMap(l => [l.user_id, l.partner_user_id]).filter(id => id !== userId)));
+    const matches = await resolvePartnerMatches(interaction, interaction.fields.getTextInputValue('user_id'), candidates);
+    if (matches.length > 1) {
+      await interaction.reply({ content: ambiguousPartnerReply(matches), flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const targetId = matches[0];
+    if (!targetId) {
+      await interaction.reply({ content: 'Could not find an accountability partner with that name or ID.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const result = await dbRun(
+      db,
+      `DELETE FROM accountability_links WHERE (user_id = ? AND partner_user_id = ?) OR (user_id = ? AND partner_user_id = ?)`,
+      [userId, targetId, targetId, userId]
+    );
+    await interaction.reply({
+      content: result.changes > 0 ? `Removed accountability link with <@${targetId}>.` : 'No link found.',
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  if (interaction.customId === 'settings_acct_modal') {
+    const acctGuildId = guildId ?? 'dm';
+    const settings = await ensureAccountabilitySettings(userId, acctGuildId);
+    const enabled = interaction.fields.getTextInputValue('enabled').trim().toLowerCase();
+    const thresholdRaw = interaction.fields.getTextInputValue('threshold').trim();
+    const graceRaw = interaction.fields.getTextInputValue('grace').trim();
+    const threshold = Number(thresholdRaw);
+    const grace = Number(graceRaw);
+    const dailyCheck = normalizeHHMM(interaction.fields.getTextInputValue('daily_check'));
+    if (!dailyCheck) {
+      await interaction.reply({ content: 'Invalid daily check time. Use HH:MM.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (enabled !== 'true' && enabled !== 'false') {
+      await interaction.reply({ content: 'Enabled must be `true` or `false`.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) {
+      await interaction.reply({ content: 'Completion threshold must be a number from 0 to 100.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (!Number.isFinite(grace) || grace < 0) {
+      await interaction.reply({ content: 'Start grace must be a non-negative number of minutes.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    settings.enabled = enabled === 'true';
+    settings.completionThreshold = threshold;
+    settings.startGraceMinutes = grace;
+    settings.dailyCheckTime = dailyCheck;
+    await upsertAccountabilitySettings(settings);
+    await interaction.reply({ content: 'Accountability settings updated.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+
+  if (interaction.customId === 'settings_alerts_modal') {
+    const acctGuildId = guildId ?? 'dm';
+    const settings = await ensureAccountabilitySettings(userId, acctGuildId);
+    const parseFlag = (id: string): boolean | null => {
+      const value = interaction.fields.getTextInputValue(id).trim().toLowerCase();
+      if (value === 'true') return true;
+      if (value === 'false') return false;
+      return null;
+    };
+    const notStarted = parseFlag('not_started');
+    const completion = parseFlag('completion_rate');
+    const habitMissed = parseFlag('habit_missed');
+    if (notStarted === null || completion === null || habitMissed === null) {
+      await interaction.reply({ content: 'Each alert toggle must be `true` or `false`.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    settings.notStartedEnabled = notStarted;
+    settings.completionRateEnabled = completion;
+    settings.habitMissedEnabled = habitMissed;
+    await upsertAccountabilitySettings(settings);
+    await interaction.reply({
+      content: `Accountability alerts updated.\nNot-started: ${notStarted}\nCompletion: ${completion}\nHabit missed: ${habitMissed}`,
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  if (interaction.customId === 'settings_lockdown_modal') {
+    const minutes = parseDurationMinutes(interaction.fields.getTextInputValue('duration'));
+    if (!minutes || minutes <= 0 || minutes > 60 * 24 * 30) {
+      await interaction.reply({ content: 'Invalid duration. Examples: `30m`, `2h`, `90m`, `1d` (max 30 days).', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const acctGuildId = guildId ?? 'dm';
+    const settings = await ensureAccountabilitySettings(userId, acctGuildId);
+    const now = new Date();
+    settings.lockdownStartedAt = now.toISOString();
+    settings.lockdownUntil = new Date(now.getTime() + minutes * 60 * 1000).toISOString();
+    await upsertAccountabilitySettings(settings);
+    await interaction.reply({ content: 'Lockdown started.', flags: MessageFlags.Ephemeral });
     return;
   }
 

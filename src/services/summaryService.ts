@@ -2,7 +2,7 @@ import { Client, EmbedBuilder, AttachmentBuilder } from 'discord.js';
 import { sendNotification } from './notificationService';
 import { sendNextDayPrioritizationPrompt } from './prebuiltHabitService';
 import { getDb } from '../database/db';
-import { dbAll, dbRun } from '../database/helpers';
+import { dbAll, dbGet, dbRun } from '../database/helpers';
 import { isLateForTaskGroup } from '../utils/lateDetection';
 import { getUserStatsData } from './statsService';
 import { getUserTasks } from './taskService';
@@ -139,6 +139,15 @@ export async function buildDailySummaryEmbed(
 
   const totalFocusMinutes = sessions.reduce((sum, s) => sum + getSessionDurationMinutes(s, now), 0);
   const totalBreakMinutes = breaks.reduce((sum, b) => sum + (b.break_duration_minutes || 0), 0);
+  const alertRow = await dbGet<{ count: number }>(
+    db,
+    `SELECT COUNT(*) as count FROM accountability_alerts
+     WHERE user_id = ?
+       AND datetime(sent_at) >= datetime(?)
+       AND datetime(sent_at) < datetime(?)`,
+    [userId, startOfDay.toISOString(), endOfDay.toISOString()]
+  );
+  const alertCount = Number(alertRow?.count || 0);
 
   let completedTasks: any[] = [];
   let unfinishedTasks: any[] = [];
@@ -200,7 +209,8 @@ export async function buildDailySummaryEmbed(
     .addFields(
       { name: '⏱️ Total Focus Time', value: formatDurationLabel(totalFocusMinutes), inline: true },
       { name: '☕ Total Break Time', value: formatDurationLabel(totalBreakMinutes), inline: true },
-      { name: '📈 Sessions', value: sessions.length.toString(), inline: true }
+      { name: '📈 Sessions', value: sessions.length.toString(), inline: true },
+      { name: '⚠️ Accountability Alerts', value: alertCount.toString(), inline: true }
     )
     .setTimestamp(now);
 

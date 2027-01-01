@@ -17,7 +17,6 @@ export const LOCKDOWN_START_GRACE_MINUTES = 1;
 const CALENDAR_CACHE_TTL_MS = 5 * 60 * 1000;
 const eventCache = new Map<string, { fetchedAt: number; events: any[] }>();
 let accountabilityCheckRunning = false;
-let lastCleanupDate = '';
 
 export interface AccountabilitySettings {
   userId: string;
@@ -127,6 +126,30 @@ export function isLockdownActive(settings: AccountabilitySettings, now: Date = n
   if (!settings.lockdownUntil) return false;
   const until = new Date(settings.lockdownUntil);
   return !isNaN(until.getTime()) && until.getTime() > now.getTime();
+}
+
+export async function getAccountabilityAlertCount(
+  userId: string,
+  from?: Date,
+  to?: Date
+): Promise<number> {
+  const db = getDb();
+  const filters = ['user_id = ?'];
+  const params: any[] = [userId];
+  if (from) {
+    filters.push('datetime(sent_at) >= datetime(?)');
+    params.push(from.toISOString());
+  }
+  if (to) {
+    filters.push('datetime(sent_at) < datetime(?)');
+    params.push(to.toISOString());
+  }
+  const row = await dbGet<{ count: number }>(
+    db,
+    `SELECT COUNT(*) as count FROM accountability_alerts WHERE ${filters.join(' AND ')}`,
+    params
+  );
+  return Number(row?.count || 0);
 }
 
 export async function sendDirectMessage(
@@ -243,22 +266,13 @@ async function checkAccountability(client: Client): Promise<void> {
   try {
     const db = getDb();
     const now = new Date();
-    const todayIsoDate = now.toISOString().slice(0, 10);
 
-    // Prune old cache entries and notification dedupe rows periodically.
+    // Prune old cache entries periodically.
     for (const [key, cached] of eventCache.entries()) {
       if (now.getTime() - cached.fetchedAt > 24 * 60 * 60 * 1000) {
         eventCache.delete(key);
       }
     }
-    if (lastCleanupDate !== todayIsoDate) {
-      lastCleanupDate = todayIsoDate;
-      await dbRun(
-        db,
-        "DELETE FROM accountability_alerts WHERE datetime(sent_at) < datetime('now', '-30 days')"
-      ).catch(error => console.warn('Failed to prune old accountability alerts:', error));
-    }
-
     const settingsRows = await dbAll<any>(db, 'SELECT * FROM accountability_settings');
 
     for (const row of settingsRows) {

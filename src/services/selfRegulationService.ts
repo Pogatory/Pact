@@ -334,7 +334,7 @@ async function checkSelfRegulationPrompts(client: Client): Promise<void> {
         const [h, m] = checkTime.split(':').map(Number);
         if (getMinutesOfDayInTimeZone(now, timezone) < h * 60 + m) continue;
 
-        await sendToSummaryPlace(
+        const sent = await sendToSummaryPlace(
           client,
           settings,
           {
@@ -345,6 +345,10 @@ async function checkSelfRegulationPrompts(client: Client): Promise<void> {
           },
           `⏰ <@${userId}> You still haven't set your STOP / START / CONTINUE plan. Use the button below; each section needs at least one element.`
         );
+        if (!sent) {
+          console.error(`Failed to send self-regulation ping to ${userId}`);
+          continue;
+        }
         await dbRun(
           db,
           'UPDATE self_regulation_prompts SET pinged = 1 WHERE user_id = ? AND guild_id = ? AND week_start = ?',

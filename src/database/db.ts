@@ -113,6 +113,7 @@ function createTables(): void {
         dm_summary_enabled BOOLEAN DEFAULT 0,
         break_reminder_enabled BOOLEAN DEFAULT 1,
         last_productivity_review_date TEXT,
+        productivity_review_day TEXT DEFAULT 'monday',
         productivity_threshold_mode TEXT DEFAULT 'percent',
         productivity_threshold_percent REAL DEFAULT 10,
         productivity_threshold_stdev_multiplier REAL DEFAULT 1,
@@ -351,6 +352,7 @@ function createTables(): void {
     db.run('CREATE INDEX IF NOT EXISTS idx_habit_completions_habit_date ON habit_completions(habit_id, date_key)');
     db.run('CREATE INDEX IF NOT EXISTS idx_breaks_open ON breaks(user_id, end_time)');
     db.run('CREATE INDEX IF NOT EXISTS idx_accountability_links_status ON accountability_links(status)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_accountability_alerts_user_sent ON accountability_alerts(user_id, sent_at)');
     db.run('CREATE INDEX IF NOT EXISTS idx_user_settings_guild ON user_settings(guild_id)');
 
     // Migrate existing tables - add new columns if they don't exist
@@ -379,6 +381,7 @@ function createTables(): void {
         }
         const addColumns: Array<[string, string]> = [
           ['last_productivity_review_date', 'TEXT'],
+          ['productivity_review_day', "TEXT DEFAULT 'monday'"],
           ['break_reminder_enabled', 'BOOLEAN DEFAULT 1'],
           ['productivity_threshold_mode', "TEXT DEFAULT 'percent'"],
           ['productivity_threshold_percent', 'REAL DEFAULT 10'],

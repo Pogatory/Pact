@@ -13,7 +13,7 @@ import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
 import { handleStatsPageButton } from '../commands/stats';
 import { handlePrioritizationButton, handlePrioritizationSelect } from '../services/prebuiltHabitService';
-import { handleStatusPageButton, handleStatusModal } from '../commands/status';
+import { handleStatusPageButton } from '../commands/status';
 import { handleConfigButton, handleConfigModal } from '../commands/config';
 import { handleSettingsButton, handleSettingsModal, handleSettingsSelectMenu } from '../commands/settings';
 import { handleHabitsButton, handleHabitsModal } from '../commands/habits';
@@ -75,8 +75,6 @@ export async function execute(interaction: Interaction): Promise<void> {
         await handleCustomBreakModal(interaction);
       } else if (interaction.customId.startsWith('weekly_plan_modal:')) {
         await handleWeeklyPlanModal(interaction);
-      } else if (interaction.customId.startsWith('status_')) {
-        await handleStatusModal(interaction);
       } else if (interaction.customId.startsWith('config_')) {
         await handleConfigModal(interaction);
       } else if (interaction.customId.startsWith('settings_')) {

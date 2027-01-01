@@ -3,6 +3,8 @@ import { NOTIFICATION_FEATURES, parseRouteInput } from '../src/services/notifica
 import { FEATURE_FLAGS } from '../src/utils/featureFlags';
 import { isExpiredInteractionError } from '../src/utils/interactionResponses';
 import { applyFailure, formatMinutesAsHHMM, parseHHMMToMinutes } from '../src/services/customHabitService';
+import { parseReviewDay, resolveReviewDay } from '../src/services/productivityReviewService';
+import { averageAlertsPerActiveDay } from '../src/services/statsService';
 import {
   DEFAULT_ENV_WINDOW_MINUTES,
   DEFAULT_HEART_WINDOW_MINUTES,
@@ -84,6 +86,19 @@ check('prebuilt habit windows fall back to defaults', () => {
   assert.strictEqual(envWindowMinutes({ mode: 'daily', examples: [] }), DEFAULT_ENV_WINDOW_MINUTES);
   assert.strictEqual(envWindowMinutes({ mode: 'daily', examples: [], windowMinutes: 5 }), 5);
   assert.strictEqual(envWindowMinutes({ mode: 'daily', examples: [], windowMinutes: 0 }), DEFAULT_ENV_WINDOW_MINUTES);
+});
+
+check('weekly review day parsing accepts weekdays and falls back to Monday', () => {
+  assert.strictEqual(parseReviewDay('Tuesday'), 'tuesday');
+  assert.strictEqual(parseReviewDay(' sunday '), 'sunday');
+  assert.strictEqual(parseReviewDay('funday'), null);
+  assert.strictEqual(resolveReviewDay('friday'), 'friday');
+  assert.strictEqual(resolveReviewDay(null), 'monday');
+});
+
+check('accountability alerts per active day avoids divide by zero', () => {
+  assert.strictEqual(averageAlertsPerActiveDay(3, 0), 0);
+  assert.strictEqual(averageAlertsPerActiveDay(3, 2), 1.5);
 });
 
 console.log(`\n✅ selfcheck passed (${checks} checks)`);
