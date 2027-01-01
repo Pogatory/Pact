@@ -8,6 +8,8 @@ import {
   ModalBuilder,
   ModalSubmitInteraction,
   SlashCommandBuilder,
+  StringSelectMenuBuilder,
+  StringSelectMenuInteraction,
   TextInputBuilder,
   TextInputStyle,
   MessageFlags,
@@ -16,7 +18,7 @@ import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
 import { extractNotionDatabaseId, getNotionDatabaseSchema, getNotionToken } from '../services/notionService';
 import { cancelBreakReminder, refreshBreakReminder } from '../services/sessionService';
-import { buildTextInput } from '../utils/discordComponents';
+import { buildTextInput, clip } from '../utils/discordComponents';
 import { FEATURE_FLAGS, getUserFeatureFlags, setFeatureEnabled, type FeatureFlagName } from '../utils/featureFlags';
 import { loadConfig, saveConfig } from '../utils/config';
 import { isValidTimeZone, normalizeHHMM } from '../utils/timezone';
@@ -26,35 +28,54 @@ import {
   parseRouteInput,
   setNotificationRoute,
   type NotificationFeature,
-} from '../services/notificationService';import { getRealityCalendar, setRealityCalendar } from '../services/realityCalendarService';
-import { syncPrebuiltHabitFlag } from '../services/prebuiltHabitService';
+} from '../services/notificationService';
+import { getRealityCalendar, setRealityCalendar } from '../services/realityCalendarService';
+import {
+  clearEnvironmentExamples,
+  describeHeartCoherence,
+  enableHeartCoherenceHabit,
+  envWindowMinutes,
+  getEnvironmentHabit,
+  getHeartCoherenceHabit,
+  setEnvironmentMode,
+  setEnvironmentWindow,
+  startEnvExampleCapture,
+  syncPrebuiltHabitFlag,
+} from '../services/prebuiltHabitService';
+import { parseHabitConfig, parseHHMMToMinutes } from '../services/customHabitService';
 
 const PAGE_COUNT = 3;
 
 export const data = new SlashCommandBuilder()
   .setName('settings')
-  .setDescription('Personal settings interface: timezone, reminders, feature flags, and Notion');
+  .setDescription('Personal settings: basics, summary, delivery, feature flags, prebuilt habits, and integrations');
 
 const textField = (id: string, label: string, required = false, value?: string) =>
   new ActionRowBuilder<TextInputBuilder>().addComponents(
     buildTextInput({ id, label, required, value, style: TextInputStyle.Short })
   );
 
+const PREBUILT_FLAGS = new Set<string>(['heartCoherenceEnabled', 'environmentHabitEnabled']);
+
 async function getUserSettings(userId: string) {
   return dbGet<any>(getDb(), 'SELECT * FROM user_settings WHERE user_id = ?', [userId]);
 }
 
-async function resolveChannelByName(interaction: ButtonInteraction | ModalSubmitInteraction, input: string): Promise<string | null> {
+async function resolveChannelByName(
+  interaction: ButtonInteraction | ModalSubmitInteraction,
+  input: string
+): Promise<string | null> {
   const guild = interaction.guild;
   if (!guild) return null;
   const cleaned = input.trim().replace(/^#/, '').toLowerCase();
   if (!cleaned) return null;
   if (/^\d+$/.test(cleaned)) {
-    const byId = guild.channels.cache.get(cleaned) || await guild.channels.fetch(cleaned).catch(() => null);
+    const byId = guild.channels.cache.get(cleaned) || (await guild.channels.fetch(cleaned).catch(() => null));
     if (byId) return byId.id;
   }
-  const match = (list: any[]) => list.find(ch => ch && ch.name && ch.name.toLowerCase() === cleaned)
-    || list.find(ch => ch && ch.name && ch.name.toLowerCase().includes(cleaned));
+  const match = (list: any[]) =>
+    list.find(ch => ch && ch.name && ch.name.toLowerCase() === cleaned) ||
+    list.find(ch => ch && ch.name && ch.name.toLowerCase().includes(cleaned));
   const cached = match(Array.from(guild.channels.cache.values()) as any[]);
   if (cached) return cached.id;
   try {
@@ -65,25 +86,37 @@ async function resolveChannelByName(interaction: ButtonInteraction | ModalSubmit
   return null;
 }
 
+async function resolveVoiceChannelByName(
+  interaction: ButtonInteraction | ModalSubmitInteraction,
+  input: string
+): Promise<string | null> {
+  const id = await resolveChannelByName(interaction, input);
+  if (!id) return null;
+  const guild = interaction.guild;
+  const channel = guild?.channels.cache.get(id) ?? (await guild?.channels.fetch(id).catch(() => null));
+  if (!channel || !channel.isVoiceBased()) return null;
+  return id;
+}
+
 export async function buildSettingsPage(
-  interaction: ChatInputCommandInteraction | ButtonInteraction | ModalSubmitInteraction,
+  interaction:
+    | ChatInputCommandInteraction
+    | ButtonInteraction
+    | ModalSubmitInteraction
+    | StringSelectMenuInteraction,
   userId: string,
   page: number
-): Promise<{ embeds: EmbedBuilder[]; components: Array<ActionRowBuilder<ButtonBuilder>> }> {
+): Promise<{ embeds: EmbedBuilder[]; components: Array<ActionRowBuilder<any>> }> {
   const safePage = ((page % PAGE_COUNT) + PAGE_COUNT) % PAGE_COUNT;
   const settings = await getUserSettings(userId);
   const guildConfig = interaction.guildId ? loadConfig().guilds[interaction.guildId] : undefined;
+  const rows: Array<ActionRowBuilder<any>> = [];
   let embed: EmbedBuilder;
 
   if (safePage === 0) {
-    const reminderChannelId = settings?.personal_channel_id;
-    const summaryChannelId = settings?.daily_summary_channel_id;
-    const dmEnabled = Boolean(Number(settings?.dm_summary_enabled));
-    const breakReminderEnabled = settings?.break_reminder_enabled === undefined
-      ? true
-      : Boolean(Number(settings.break_reminder_enabled));
+    const breakReminderEnabled =
+      settings?.break_reminder_enabled === undefined ? true : Boolean(Number(settings.break_reminder_enabled));
     const routes = await getNotificationRoutes(userId);
-    const reality = await getRealityCalendar(userId);
     const routeSummary = NOTIFICATION_FEATURES.map(({ key, label }) => {
       const route = routes[key];
       return `${label}: ${route.mode === 'dm' ? 'DM' : route.channelId ? `<#${route.channelId}>` : 'not set'}`;
@@ -93,115 +126,161 @@ export async function buildSettingsPage(
       .setTitle('⚙️ Personal Settings')
       .addFields(
         { name: 'Timezone', value: settings?.timezone || 'UTC', inline: true },
-        { name: 'Reminder channel', value: reminderChannelId ? `<#${reminderChannelId}>` : 'not configured', inline: true },
-        { name: 'Summary / weekly review channel', value: summaryChannelId ? `<#${summaryChannelId}>` : 'not configured', inline: true },
+        {
+          name: 'Reminder channel',
+          value: settings?.personal_channel_id ? `<#${settings.personal_channel_id}>` : 'not configured',
+          inline: true,
+        },
+        {
+          name: 'Summary / weekly review channel',
+          value: settings?.daily_summary_channel_id ? `<#${settings.daily_summary_channel_id}>` : 'not configured',
+          inline: true,
+        },
         {
           name: 'Daily summary',
-          value: settings?.daily_summary_time
-            ? `${settings.daily_summary_time} • ${dmEnabled ? 'private DMs' : summaryChannelId ? `<#${summaryChannelId}>` : 'no destination'}`
-            : 'not configured',
-          inline: false,
-        },
-        {
-          name: 'Productivity threshold',
-          value: [
-            `Mode: ${settings?.productivity_threshold_mode === 'stdev' ? 'stdev' : 'percent'}`,
-            `Percent: ${settings?.productivity_threshold_percent ?? 10}%`,
-            `Stdev multiplier: ${settings?.productivity_threshold_stdev_multiplier ?? 1}`,
-          ].join('\n'),
-        },
-        {
-          name: 'Break reminder',
-          value: `${breakReminderEnabled ? 'On' : 'Off'} — 1-hour focus reminder, reset by breaks`,
+          value: settings?.daily_summary_time ? `${settings.daily_summary_time} (timezone above)` : 'not configured',
           inline: false,
         },
         { name: 'Notification delivery', value: routeSummary.slice(0, 1024), inline: false },
         {
-          name: 'Reality calendar',
-          value: reality?.calendar_id
-            ? `${Number(reality.enabled) ? 'On' : 'Off'} — \`${reality.calendar_id}\``
-            : 'not linked',
+          name: 'Break reminder & productivity',
+          value: [
+            `Break reminder: ${breakReminderEnabled ? 'On' : 'Off'}`,
+            `Productivity threshold: ${settings?.productivity_threshold_mode === 'stdev' ? 'stdev' : 'percent'} • ` +
+              `${settings?.productivity_threshold_percent ?? 10}% • x${settings?.productivity_threshold_stdev_multiplier ?? 1}`,
+          ].join('\n'),
           inline: false,
         }
       )
       .setFooter({ text: `Page 1 / ${PAGE_COUNT} • /settings` });
   } else if (safePage === 1) {
     const flags = await getUserFeatureFlags(userId);
+    const heart = await getHeartCoherenceHabit(userId, interaction.guildId ?? settings?.guild_id ?? '');
+    const env = await getEnvironmentHabit(userId, interaction.guildId ?? settings?.guild_id ?? '');
+    const envConfig = env ? parseHabitConfig(env) : null;
+    const prebuiltLines: string[] = [];
+    if (flags.heartCoherenceEnabled) {
+      prebuiltLines.push(
+        `**Heart coherence**: ${heart ? describeHeartCoherence(heart) : 'not configured yet — use the Heart coherence button'}`
+      );
+    }
+    if (flags.environmentHabitEnabled) {
+      prebuiltLines.push(
+        `**Environment optimization**: ${
+          env
+            ? `Mode: ${envConfig?.mode === 'every' ? 'every session' : 'first session of the day'} • ` +
+              `Examples: ${(envConfig?.examples ?? []).length} • Window: ${envWindowMinutes((envConfig as any) ?? { mode: 'daily', examples: [] })}m`
+            : 'not configured yet'
+        }`
+      );
+    }
     embed = new EmbedBuilder()
       .setColor(0x5865f2)
-      .setTitle('🚩 Feature Flags')
+      .setTitle('🚩 Feature Flags & Prebuilt Habits')
       .setDescription(
         FEATURE_FLAGS.map(flag => `${flags[flag.name] ? '✅' : '⛔'} **${flag.label}** — ${flag.description}`).join('\n') +
-          '\n\nUse the buttons below to toggle a flag.'
+          '\n\nSelect the flags you want enabled in the dropdown below.' +
+          (prebuiltLines.length ? `\n\n${prebuiltLines.join('\n')}` : '') +
+          '\n\n_Prebuilt habits are created per server; enable those flags inside your server._'
       )
       .setFooter({ text: `Page 2 / ${PAGE_COUNT} • /settings` });
   } else {
     const notion = Object.entries(guildConfig?.notionCalendar ?? {});
+    const reality = await getRealityCalendar(userId);
     embed = new EmbedBuilder()
       .setColor(0x5865f2)
-      .setTitle('🗓️ Your Notion Connections')
-      .setDescription(
-        notion.length
-          ? notion
-              .map(
-                ([label, cal]) =>
-                  `**${label}** — <@${cal.userId}>\nDatabase: \`${cal.databaseId}\` • Date: \`${cal.dateProperty ?? 'auto'}\``
-              )
-              .join('\n\n')
-          : 'No Notion databases connected yet. Use the buttons below to connect one.'
+      .setTitle('🗓️ Integrations')
+      .addFields(
+        {
+          name: 'Notion databases',
+          value: notion.length
+            ? notion
+                .map(
+                  ([label, cal]) =>
+                    `**${label}** — <@${cal.userId}>\nDatabase: \`${cal.databaseId}\` • Date: \`${cal.dateProperty ?? 'auto'}\``
+                )
+                .join('\n\n')
+                .slice(0, 1024)
+            : 'No Notion databases connected yet.',
+        },
+        {
+          name: 'Reality calendar',
+          value: reality?.calendar_id
+            ? `${Number(reality.enabled) ? 'On' : 'Off'} — \`${reality.calendar_id}\``
+            : 'not linked',
+        }
       )
       .setFooter({ text: `Page 3 / ${PAGE_COUNT} • /settings` });
   }
 
-  const rows: Array<ActionRowBuilder<ButtonBuilder>> = [
+  if (safePage === 1) {
+    const flags = await getUserFeatureFlags(userId);
+    rows.push(
+      new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId('settings_flags_select')
+          .setPlaceholder('Select enabled feature flags')
+          .setMinValues(0)
+          .setMaxValues(FEATURE_FLAGS.length)
+          .addOptions(
+            FEATURE_FLAGS.map(flag => ({
+              label: clip(`${flags[flag.name] ? '✅' : '⛔'} ${flag.label}`, 100),
+              description: clip(flag.description, 100),
+              value: flag.name,
+              default: flags[flag.name],
+            }))
+          )
+      )
+    );
+  }
+
+  rows.push(
     new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`settings_page:${userId}:${(safePage - 1 + PAGE_COUNT) % PAGE_COUNT}`).setLabel('Previous').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId(`settings_page:${userId}:${(safePage + 1) % PAGE_COUNT}`).setLabel('Next').setStyle(ButtonStyle.Primary)
-    ),
-  ];
+      new ButtonBuilder()
+        .setCustomId(`settings_page:${userId}:${(safePage - 1 + PAGE_COUNT) % PAGE_COUNT}`)
+        .setLabel('Previous')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`settings_page:${userId}:${(safePage + 1) % PAGE_COUNT}`)
+        .setLabel('Next')
+        .setStyle(ButtonStyle.Primary)
+    )
+  );
+
   if (safePage === 0) {
-    const breakReminderEnabled = settings?.break_reminder_enabled === undefined
-      ? true
-      : Boolean(Number(settings.break_reminder_enabled));
     rows.push(
       new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId('settings_edit_timezone').setLabel('Timezone').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('settings_edit_channel').setLabel('Reminder Channel').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('settings_edit_summary_channel').setLabel('Summary Channel').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('settings_edit_summary').setLabel('Summary').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('settings_edit_productivity').setLabel('Productivity').setStyle(ButtonStyle.Primary)
-      ),
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setCustomId('settings_toggle_break_reminder')
-          .setLabel(`Break Reminder: ${breakReminderEnabled ? 'On' : 'Off'}`)
-          .setStyle(breakReminderEnabled ? ButtonStyle.Success : ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('settings_edit_routes').setLabel('Notification Delivery').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('settings_edit_reality').setLabel('Reality Calendar').setStyle(ButtonStyle.Primary)
+        new ButtonBuilder().setCustomId('settings_edit_basics').setLabel('Basics').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('settings_edit_summary').setLabel('Summary & Productivity').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('settings_edit_delivery').setLabel('Delivery').setStyle(ButtonStyle.Primary)
       )
     );
   } else if (safePage === 1) {
     const flags = await getUserFeatureFlags(userId);
-    for (let i = 0; i < FEATURE_FLAGS.length; i += 5) {
-      rows.push(
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          ...FEATURE_FLAGS.slice(i, i + 5).map(flag =>
-            new ButtonBuilder()
-              .setCustomId(`settings_toggle_flag:${flag.name}`)
-              .setLabel(`${flags[flag.name] ? '✅' : '⛔'} ${flag.label}`.slice(0, 80))
-              .setStyle(flags[flag.name] ? ButtonStyle.Success : ButtonStyle.Secondary)
-          )
-        )
-      )
+    const prebuiltButtons: ButtonBuilder[] = [];
+    if (flags.heartCoherenceEnabled) {
+      prebuiltButtons.push(
+        new ButtonBuilder().setCustomId('settings_edit_heart').setLabel('Heart coherence').setStyle(ButtonStyle.Primary)
+      );
+    }
+    if (flags.environmentHabitEnabled) {
+      prebuiltButtons.push(
+        new ButtonBuilder().setCustomId('settings_edit_env').setLabel('Environment').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('settings_add_env_example').setLabel('Add example photo').setStyle(ButtonStyle.Success)
+      );
+    }
+    if (prebuiltButtons.length) {
+      rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...prebuiltButtons));
     }
   } else {
     rows.push(
       new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId('settings_notion_connect').setLabel('Connect Notion').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId('settings_notion_disconnect').setLabel('Disconnect Notion').setStyle(ButtonStyle.Danger)
+        new ButtonBuilder().setCustomId('settings_edit_notion').setLabel('Notion').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('settings_edit_reality').setLabel('Reality Calendar').setStyle(ButtonStyle.Primary)
       )
     );
   }
+
   return { embeds: [embed], components: rows };
 }
 
@@ -212,99 +291,63 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
     await interaction.update(await buildSettingsPage(interaction, targetId, Number(pageRaw) || 0));
     return;
   }
-  if (interaction.customId.startsWith('settings_toggle_flag:')) {
-    const feature = interaction.customId.split(':')[1] as FeatureFlagName;
-    const flags = await getUserFeatureFlags(userId);
-    const next = !flags[feature];
-    const settings = await getUserSettings(userId);
-    const guildId = interaction.guildId ?? settings?.guild_id ?? 'dm';
-    const isPrebuiltHabitFlag = feature === 'heartCoherenceEnabled' || feature === 'environmentHabitEnabled';
-    if (next && isPrebuiltHabitFlag && guildId === 'dm') {
-      await interaction.reply({
-        content: '⚠️ Prebuilt habits are per server. Toggle this flag inside your server so the habit can be created there.',
-        flags: MessageFlags.Ephemeral,
-      });
+
+  if (interaction.customId === 'settings_add_env_example') {
+    if (!interaction.guildId) {
+      await interaction.reply({ content: '❌ Use this in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
-    await setFeatureEnabled(userId, feature, next);
-    if (guildId !== 'dm') {
-      await syncPrebuiltHabitFlag(userId, guildId, feature, next);
-    }
-    await interaction.update(await buildSettingsPage(interaction, userId, 1));
+    await startEnvExampleCapture(userId, interaction.guildId);
+    await interaction.reply({
+      content:
+        '📷 Send a photo of your optimized working environment in your next message. ' +
+        'Put optional AI instructions (e.g. "no phones visible, water bottle nearby") in the message text as the caption. ' +
+        'Type `cancel` to stop.',
+      flags: MessageFlags.Ephemeral,
+    });
     return;
   }
-  if (interaction.customId === 'settings_toggle_break_reminder') {
-    const current = await getUserSettings(userId);
-    const currentlyEnabled = current?.break_reminder_enabled === undefined
-      ? true
-      : Boolean(Number(current.break_reminder_enabled));
-    const nextEnabled = !currentlyEnabled;
-    await dbRun(
-      getDb(),
-      `INSERT INTO user_settings (user_id, guild_id, break_reminder_enabled, updated_at)
-       VALUES (?, ?, ?, datetime('now'))
-       ON CONFLICT(user_id) DO UPDATE SET
-         guild_id = excluded.guild_id,
-         break_reminder_enabled = excluded.break_reminder_enabled,
-         updated_at = datetime('now')`,
-      [userId, interaction.guildId ?? 'dm', nextEnabled ? 1 : 0]
-    );
-    if (nextEnabled && interaction.guildId) {
-      await refreshBreakReminder(interaction.client, interaction.guildId, userId);
-    } else if (!nextEnabled) {
-      cancelBreakReminder(userId);
-    }
-    await interaction.update(await buildSettingsPage(interaction, userId, 0));
-    return;
-  }
+
   const settings = await getUserSettings(userId);
   const modal = new ModalBuilder();
-  if (interaction.customId === 'settings_edit_timezone') {
-    modal.setCustomId('settings_timezone_modal').setTitle('Set Timezone');
-    modal.addComponents(textField('timezone', 'IANA timezone (e.g. America/New_York)', true, settings?.timezone || 'UTC'));
-  } else if (interaction.customId === 'settings_edit_channel') {
-    modal.setCustomId('settings_channel_modal').setTitle('Set Reminder Channel');
-    modal.addComponents(textField('channel_name', 'Channel or thread name (or ID)', true));
-  } else if (interaction.customId === 'settings_edit_summary_channel') {
-    modal.setCustomId('settings_summary_channel_modal').setTitle('Set Summary Channel');
-    modal.addComponents(textField('channel_name', 'Channel or thread name (or ID)', true));
+
+  if (interaction.customId === 'settings_edit_basics') {
+    modal.setCustomId('settings_basics_modal').setTitle('Basics');
+    modal.addComponents(
+      textField('timezone', 'IANA timezone (e.g. America/New_York)', false, settings?.timezone || 'UTC'),
+      textField('reminder_channel', 'Reminder channel/thread (blank keep, none clear)', false, settings?.personal_channel_id ? `<#${settings.personal_channel_id}>` : ''),
+      textField('summary_channel', 'Summary channel/thread (blank keep, none clear)', false, settings?.daily_summary_channel_id ? `<#${settings.daily_summary_channel_id}>` : ''),
+      textField('break_reminder', 'Hourly break reminder (true/false)', false, settings?.break_reminder_enabled === undefined ? 'true' : String(Boolean(Number(settings.break_reminder_enabled))))
+    );
   } else if (interaction.customId === 'settings_edit_summary') {
-    modal.setCustomId('settings_summary_modal').setTitle('Configure Daily Summary');
+    modal.setCustomId('settings_summary_modal').setTitle('Summary & Productivity');
     modal.addComponents(
-      textField('time', 'Time HH:MM (optional)', false, settings?.daily_summary_time || '18:00'),
-      textField('timezone', 'Timezone (optional)', false, settings?.timezone || ''),
-      textField('dm', 'Send summary in private DMs (true/false)', false, Number(settings?.dm_summary_enabled) ? 'true' : 'false')
+      textField('time', 'Daily summary time HH:MM (blank keeps current)', false, settings?.daily_summary_time || '18:00'),
+      textField('dm', 'Daily summary in DMs (true/false)', false, Number(settings?.dm_summary_enabled) ? 'true' : 'false'),
+      textField('mode', 'Productivity threshold mode (percent/stdev)', false, settings?.productivity_threshold_mode || 'percent'),
+      textField('percent', 'Productivity percent threshold (default 10)', false, String(settings?.productivity_threshold_percent ?? 10)),
+      textField('stdev_multiplier', 'Productivity stdev multiplier (default 1)', false, String(settings?.productivity_threshold_stdev_multiplier ?? 1))
     );
-  } else if (interaction.customId === 'settings_edit_productivity') {
-    modal.setCustomId('settings_productivity_modal').setTitle('Productivity Thresholds');
-    modal.addComponents(
-      textField('mode', 'Mode: percent or stdev', false, settings?.productivity_threshold_mode || 'percent'),
-      textField('percent', 'Percent threshold (default 10)', false, String(settings?.productivity_threshold_percent ?? 10)),
-      textField('stdev_multiplier', 'Stdev multiplier (default 1)', false, String(settings?.productivity_threshold_stdev_multiplier ?? 1))
-    );
-  } else if (interaction.customId === 'settings_notion_connect') {
-    modal.setCustomId('settings_notion_connect_modal').setTitle('Connect Notion Database');
-    modal.addComponents(
-      textField('database_id', 'Notion database ID or URL', true),
-      textField('label', 'Label (default: default)', false, 'default'),
-      textField('date_property', 'Date property (optional)', false),
-      textField('title_property', 'Title property (optional)', false)
-    );
-  } else if (interaction.customId === 'settings_notion_disconnect') {
-    modal.setCustomId('settings_notion_disconnect_modal').setTitle('Disconnect Notion Database');
-    modal.addComponents(textField('label', 'Label to disconnect', false, 'default'));
-  } else if (interaction.customId === 'settings_edit_routes') {
+  } else if (interaction.customId === 'settings_edit_delivery') {
     const routes = await getNotificationRoutes(userId);
     const current = (key: NotificationFeature) => {
       const route = routes[key];
       return route.mode === 'dm' ? 'dm' : route.channelId ?? '';
     };
-    modal.setCustomId('settings_routes_modal').setTitle('Notification Delivery');
+    modal.setCustomId('settings_delivery_modal').setTitle('Notification Delivery');
     modal.addComponents(
       textField('daily_summary', 'Daily summary: dm or channel/thread', false, current('daily_summary')),
       textField('break_reminder', 'Break reminders: dm or channel/thread', false, current('break_reminder')),
       textField('session', 'Session notices: dm or channel/thread', false, current('session')),
       textField('calendar', 'Calendar notices: dm or channel/thread', false, current('calendar'))
+    );
+  } else if (interaction.customId === 'settings_edit_notion') {
+    modal.setCustomId('settings_notion_modal').setTitle('Notion Database');
+    modal.addComponents(
+      textField('label', 'Label (default: default)', false, 'default'),
+      textField('database_id', 'Database ID or URL (leave empty to disconnect)', false),
+      textField('date_property', 'Date property (optional)', false),
+      textField('title_property', 'Title property (optional)', false)
     );
   } else if (interaction.customId === 'settings_edit_reality') {
     const reality = await getRealityCalendar(userId);
@@ -313,11 +356,52 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
       textField('calendar_id', 'Calendar ID (blank to unlink)', false, reality?.calendar_id ?? ''),
       textField('enabled', 'Enabled (true/false)', false, reality?.calendar_id ? String(Boolean(Number(reality.enabled))) : 'true')
     );
+  } else if (interaction.customId === 'settings_edit_heart') {
+    const guildId = interaction.guildId ?? settings?.guild_id;
+    const habit = guildId ? await getHeartCoherenceHabit(userId, guildId) : undefined;
+    const config = habit ? parseHabitConfig(habit) : {};
+    const time = habit?.completion_time_minutes;
+    modal.setCustomId('settings_heart_modal').setTitle('Heart Coherence Habit');
+    modal.addComponents(
+      textField('time', 'Join time HH:MM (in your timezone)', true, time !== null && time !== undefined ? `${String(Math.floor(Number(time) / 60)).padStart(2, '0')}:${String(Number(time) % 60).padStart(2, '0')}` : '07:00'),
+      textField('channel', 'Voice channel name or ID', true, config.voiceChannelId ? `<#${config.voiceChannelId}>` : ''),
+      textField('mp3', 'Play mp3 (true/false)', false, config.playMp3 === false ? 'false' : 'true'),
+      textField('window', 'Join window in minutes (default 60)', false, String(config.windowMinutes ?? 60))
+    );
+  } else if (interaction.customId === 'settings_edit_env') {
+    const guildId = interaction.guildId ?? settings?.guild_id;
+    const habit = guildId ? await getEnvironmentHabit(userId, guildId) : undefined;
+    const config = habit ? (parseHabitConfig(habit) as any) : {};
+    modal.setCustomId('settings_env_modal').setTitle('Environment Optimization Habit');
+    modal.addComponents(
+      textField('mode', 'Mode: every or daily', false, config.mode === 'every' ? 'every' : 'daily'),
+      textField('window', 'Minutes to submit the photo (default 10)', false, String(config.windowMinutes ?? envWindowMinutes({ mode: 'daily', examples: [] }))),
+      textField('clear_examples', 'Clear example photos (true/false)', false, 'false')
+    );
   } else {
     await interaction.reply({ content: 'Unknown settings action.', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.showModal(modal);
+}
+
+export async function handleSettingsSelectMenu(interaction: StringSelectMenuInteraction): Promise<void> {
+  if (interaction.customId !== 'settings_flags_select') return;
+  const userId = interaction.user.id;
+  const selected = new Set(interaction.values);
+  const flags = await getUserFeatureFlags(userId);
+  const settings = await getUserSettings(userId);
+  const guildId = interaction.guildId ?? settings?.guild_id ?? null;
+
+  for (const flag of FEATURE_FLAGS) {
+    const next = selected.has(flag.name);
+    if (next === flags[flag.name]) continue;
+    await setFeatureEnabled(userId, flag.name, next);
+    if (PREBUILT_FLAGS.has(flag.name) && guildId) {
+      await syncPrebuiltHabitFlag(userId, guildId, flag.name, next);
+    }
+  }
+  await interaction.update(await buildSettingsPage(interaction, userId, 1));
 }
 
 export async function handleSettingsModal(interaction: ModalSubmitInteraction): Promise<void> {
@@ -326,53 +410,72 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
   const db = getDb();
   const field = (id: string) => interaction.fields.getTextInputValue(id).trim();
 
-  if (interaction.customId === 'settings_timezone_modal') {
-    const timezone = field('timezone');
-    if (!isValidTimeZone(timezone)) {
+  if (interaction.customId === 'settings_basics_modal') {
+    const current = await getUserSettings(userId);
+    const timezoneRaw = field('timezone');
+    if (timezoneRaw && !isValidTimeZone(timezoneRaw)) {
       await interaction.reply({ content: '❌ Invalid IANA timezone.', flags: MessageFlags.Ephemeral });
       return;
     }
-    await dbRun(
-      db,
-      `INSERT INTO user_settings (user_id, guild_id, timezone, updated_at) VALUES (?, ?, ?, datetime('now'))
-       ON CONFLICT(user_id) DO UPDATE SET guild_id = excluded.guild_id, timezone = excluded.timezone, updated_at = datetime('now')`,
-      [userId, guildId, timezone]
-    );
-    await interaction.reply({ content: `✅ Timezone set to **${timezone}**.`, flags: MessageFlags.Ephemeral });
-    return;
-  }
-  if (interaction.customId === 'settings_channel_modal') {
-    const channelId = await resolveChannelByName(interaction, field('channel_name'));
-    if (!channelId) {
-      await interaction.reply({ content: '❌ Channel or thread not found. Use its name or ID.', flags: MessageFlags.Ephemeral });
+    const timezone = timezoneRaw || current?.timezone || 'UTC';
+
+    const resolveChannelField = async (raw: string, currentId?: string | null): Promise<string | null | undefined> => {
+      if (!raw) return undefined; // keep
+      if (/^none$/i.test(raw)) return null; // clear
+      const id = await resolveChannelByName(interaction, raw);
+      if (!id) throw new Error(`Channel or thread not found: ${raw}`);
+      return id;
+    };
+    let personalChannelId: string | null | undefined;
+    let summaryChannelId: string | null | undefined;
+    try {
+      personalChannelId = await resolveChannelField(field('reminder_channel'), current?.personal_channel_id);
+      summaryChannelId = await resolveChannelField(field('summary_channel'), current?.daily_summary_channel_id);
+    } catch (error: any) {
+      await interaction.reply({ content: `❌ ${error.message}`, flags: MessageFlags.Ephemeral });
       return;
     }
-    await dbRun(
-      db,
-      `INSERT INTO user_settings (user_id, guild_id, personal_channel_id, updated_at)
-       VALUES (?, ?, ?, datetime('now'))
-       ON CONFLICT(user_id) DO UPDATE SET personal_channel_id = excluded.personal_channel_id, updated_at = datetime('now')`,
-      [userId, guildId, channelId]
-    );
-    await interaction.reply({ content: `✅ Reminder channel set to <#${channelId}>.`, flags: MessageFlags.Ephemeral });
-    return;
-  }
-  if (interaction.customId === 'settings_summary_channel_modal') {
-    const channelId = await resolveChannelByName(interaction, field('channel_name'));
-    if (!channelId) {
-      await interaction.reply({ content: '❌ Channel or thread not found. Use its name or ID.', flags: MessageFlags.Ephemeral });
+
+    const breakRaw = field('break_reminder').toLowerCase();
+    if (breakRaw && breakRaw !== 'true' && breakRaw !== 'false') {
+      await interaction.reply({ content: '❌ Break reminder must be `true` or `false`.', flags: MessageFlags.Ephemeral });
       return;
     }
+    const previousBreak =
+      current?.break_reminder_enabled === undefined ? true : Boolean(Number(current.break_reminder_enabled));
+    const breakEnabled = breakRaw ? breakRaw === 'true' : previousBreak;
+
+    const nextPersonal = personalChannelId === undefined ? current?.personal_channel_id ?? null : personalChannelId;
+    const nextSummary = summaryChannelId === undefined ? current?.daily_summary_channel_id ?? null : summaryChannelId;
+
     await dbRun(
       db,
-      `INSERT INTO user_settings (user_id, guild_id, daily_summary_channel_id, updated_at)
-       VALUES (?, ?, ?, datetime('now'))
-       ON CONFLICT(user_id) DO UPDATE SET daily_summary_channel_id = excluded.daily_summary_channel_id, updated_at = datetime('now')`,
-      [userId, guildId, channelId]
+      `INSERT INTO user_settings (user_id, guild_id, timezone, personal_channel_id, daily_summary_channel_id, break_reminder_enabled, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(user_id) DO UPDATE SET
+         guild_id = COALESCE(excluded.guild_id, user_settings.guild_id),
+         timezone = excluded.timezone,
+         personal_channel_id = excluded.personal_channel_id,
+         daily_summary_channel_id = excluded.daily_summary_channel_id,
+         break_reminder_enabled = excluded.break_reminder_enabled,
+         updated_at = datetime('now')`,
+      [userId, guildId ?? current?.guild_id ?? 'dm', timezone, nextPersonal, nextSummary, breakEnabled ? 1 : 0]
     );
-    await interaction.reply({ content: `✅ Summary / weekly review channel set to <#${channelId}>.`, flags: MessageFlags.Ephemeral });
+
+    if (breakEnabled !== previousBreak) {
+      if (breakEnabled && guildId) await refreshBreakReminder(interaction.client, guildId, userId);
+      else if (!breakEnabled) cancelBreakReminder(userId);
+    }
+
+    await interaction.reply({
+      content:
+        `✅ Basics updated.\nTimezone: ${timezone}\nReminder channel: ${nextPersonal ? `<#${nextPersonal}>` : 'none'}\n` +
+        `Summary channel: ${nextSummary ? `<#${nextSummary}>` : 'none'}\nBreak reminder: ${breakEnabled ? 'on' : 'off'}`,
+      flags: MessageFlags.Ephemeral,
+    });
     return;
   }
+
   if (interaction.customId === 'settings_summary_modal') {
     const current = await getUserSettings(userId);
     const timeRaw = field('time');
@@ -381,39 +484,65 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
       await interaction.reply({ content: '❌ Invalid time. Use HH:MM.', flags: MessageFlags.Ephemeral });
       return;
     }
-    const tzRaw = field('timezone');
-    if (tzRaw && !isValidTimeZone(tzRaw)) {
-      await interaction.reply({ content: '❌ Invalid timezone.', flags: MessageFlags.Ephemeral });
-      return;
-    }
     const dmRaw = field('dm').toLowerCase();
     if (dmRaw && dmRaw !== 'true' && dmRaw !== 'false') {
       await interaction.reply({ content: '❌ DM delivery must be `true` or `false`.', flags: MessageFlags.Ephemeral });
       return;
     }
     const dm = dmRaw === 'true' ? 1 : dmRaw === 'false' ? 0 : Number(current?.dm_summary_enabled) ? 1 : 0;
+
+    const modeRaw = field('mode').toLowerCase();
+    if (modeRaw && modeRaw !== 'percent' && modeRaw !== 'stdev') {
+      await interaction.reply({ content: '❌ Mode must be `percent` or `stdev`.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const mode = modeRaw || (current?.productivity_threshold_mode === 'stdev' ? 'stdev' : 'percent');
+    const percentRaw = field('percent');
+    const multiplierRaw = field('stdev_multiplier');
+    const percent = Number(percentRaw);
+    const multiplier = Number(multiplierRaw);
+    if (
+      (percentRaw && (!Number.isFinite(percent) || percent <= 0)) ||
+      (multiplierRaw && (!Number.isFinite(multiplier) || multiplier <= 0))
+    ) {
+      await interaction.reply({ content: '❌ Threshold values must be positive numbers.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const nextPercent = percentRaw ? percent : Number(current?.productivity_threshold_percent ?? 10);
+    const nextMultiplier = multiplierRaw ? multiplier : Number(current?.productivity_threshold_stdev_multiplier ?? 1);
+
     await dbRun(
       db,
-      `INSERT INTO user_settings (user_id, guild_id, daily_summary_time, dm_summary_enabled, timezone, updated_at)
-       VALUES (?, ?, ?, ?, ?, datetime('now'))
+      `INSERT INTO user_settings
+         (user_id, guild_id, daily_summary_time, dm_summary_enabled, productivity_threshold_mode,
+          productivity_threshold_percent, productivity_threshold_stdev_multiplier, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(user_id) DO UPDATE SET
+         guild_id = COALESCE(excluded.guild_id, user_settings.guild_id),
          daily_summary_time = excluded.daily_summary_time,
          dm_summary_enabled = excluded.dm_summary_enabled,
-         timezone = COALESCE(excluded.timezone, user_settings.timezone),
+         productivity_threshold_mode = excluded.productivity_threshold_mode,
+         productivity_threshold_percent = excluded.productivity_threshold_percent,
+         productivity_threshold_stdev_multiplier = excluded.productivity_threshold_stdev_multiplier,
          updated_at = datetime('now')`,
-      [userId, guildId, time, dm, tzRaw || current?.timezone || null]
+      [userId, guildId ?? current?.guild_id ?? 'dm', time, dm, mode, nextPercent, nextMultiplier]
     );
-    // Keep the per-feature route in sync so the summary DM toggle and Notification Delivery agree.
+
+    // Keep the per-feature route in sync so the summary DM toggle and Delivery modal agree.
     const summaryChannel = current?.daily_summary_channel_id || current?.personal_channel_id || null;
-    if (dm) {
-      await setNotificationRoute(userId, 'daily_summary', 'dm', null);
-    } else if (summaryChannel) {
-      await setNotificationRoute(userId, 'daily_summary', 'channel', summaryChannel);
-    }
-    await interaction.reply({ content: `✅ Daily summary set to ${time} (DM: ${dm ? 'yes' : 'no'}).`, flags: MessageFlags.Ephemeral });
+    if (dm) await setNotificationRoute(userId, 'daily_summary', 'dm', null);
+    else if (summaryChannel) await setNotificationRoute(userId, 'daily_summary', 'channel', summaryChannel);
+
+    await interaction.reply({
+      content:
+        `✅ Summary & productivity updated.\nTime: ${time} • DM: ${dm ? 'yes' : 'no'}\n` +
+        `Productivity: ${mode}, ${nextPercent}%, x${nextMultiplier}`,
+      flags: MessageFlags.Ephemeral,
+    });
     return;
   }
-  if (interaction.customId === 'settings_routes_modal') {
+
+  if (interaction.customId === 'settings_delivery_modal') {
     const updates: string[] = [];
     for (const { key, label } of NOTIFICATION_FEATURES) {
       const parsed = parseRouteInput(field(key));
@@ -437,6 +566,7 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     });
     return;
   }
+
   if (interaction.customId === 'settings_reality_modal') {
     const calendarId = field('calendar_id');
     const enabledRaw = field('enabled').toLowerCase();
@@ -445,46 +575,98 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
       return;
     }
     const enabled = enabledRaw ? enabledRaw === 'true' : true;
-    await setRealityCalendar(userId, interaction.guildId ?? 'dm', calendarId || null, enabled && Boolean(calendarId));
+    await setRealityCalendar(userId, guildId ?? 'dm', calendarId || null, enabled && Boolean(calendarId));
     await interaction.reply({
       content: calendarId
-        ? `✅ Reality calendar set to \`${calendarId}\` (${enabled ? 'on' : 'off'}). Finished focus sessions will be written there.`
+        ? `✅ Reality calendar set to \`${calendarId}\` (${enabled ? 'on' : 'off'}).`
         : '✅ Reality calendar unlinked.',
       flags: MessageFlags.Ephemeral,
     });
     return;
   }
-  if (interaction.customId === 'settings_productivity_modal') {
-    const current = await getUserSettings(userId);
-    const modeRaw = field('mode').toLowerCase();
-    if (modeRaw !== 'percent' && modeRaw !== 'stdev') {
-      await interaction.reply({ content: '❌ Mode must be `percent` or `stdev`.', flags: MessageFlags.Ephemeral });
+
+  if (interaction.customId === 'settings_heart_modal') {
+    if (!guildId) {
+      await interaction.reply({ content: '❌ Prebuilt habits are configured inside a server.', flags: MessageFlags.Ephemeral });
       return;
     }
-    const mode = modeRaw;
-    const percentRaw = field('percent');
-    const multiplierRaw = field('stdev_multiplier');
-    const percent = Number(percentRaw);
-    const multiplier = Number(multiplierRaw);
-    if ((percentRaw && (!Number.isFinite(percent) || percent <= 0)) || (multiplierRaw && (!Number.isFinite(multiplier) || multiplier <= 0))) {
-      await interaction.reply({ content: '❌ Threshold values must be positive numbers.', flags: MessageFlags.Ephemeral });
+    const flags = await getUserFeatureFlags(userId);
+    if (!flags.heartCoherenceEnabled) {
+      await interaction.reply({ content: '❌ Enable the Heart coherence habit flag first.', flags: MessageFlags.Ephemeral });
       return;
     }
-    const nextPercent = percentRaw ? percent : Number(current?.productivity_threshold_percent ?? 10);
-    const nextMultiplier = multiplierRaw ? multiplier : Number(current?.productivity_threshold_stdev_multiplier ?? 1);
-    await dbRun(
-      db,
-      `INSERT INTO user_settings (user_id, guild_id, productivity_threshold_mode, productivity_threshold_percent, productivity_threshold_stdev_multiplier, updated_at)
-       VALUES (?, ?, ?, ?, ?, datetime('now'))
-       ON CONFLICT(user_id) DO UPDATE SET productivity_threshold_mode = excluded.productivity_threshold_mode,
-         productivity_threshold_percent = excluded.productivity_threshold_percent,
-         productivity_threshold_stdev_multiplier = excluded.productivity_threshold_stdev_multiplier, updated_at = datetime('now')`,
-      [userId, guildId, mode, nextPercent, nextMultiplier]
-    );
-    await interaction.reply({ content: `✅ Productivity threshold updated (${mode}, ${nextPercent}%, x${nextMultiplier}).`, flags: MessageFlags.Ephemeral });
+    const timeMinutes = parseHHMMToMinutes(field('time'));
+    if (timeMinutes === null) {
+      await interaction.reply({ content: '❌ Invalid time. Use 24h HH:MM, e.g. 07:30.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const voiceChannelId = await resolveVoiceChannelByName(interaction, field('channel'));
+    if (!voiceChannelId) {
+      await interaction.reply({ content: '❌ Voice channel not found. Use its name or ID.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const mp3Raw = field('mp3').toLowerCase();
+    if (mp3Raw && mp3Raw !== 'true' && mp3Raw !== 'false') {
+      await interaction.reply({ content: '❌ MP3 must be `true` or `false`.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const windowRaw = field('window');
+    const windowMinutes = windowRaw ? Number(windowRaw) : undefined;
+    if (windowRaw && (!Number.isFinite(windowMinutes) || Number(windowMinutes) <= 0)) {
+      await interaction.reply({ content: '❌ Window must be a positive number of minutes.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const habit = await enableHeartCoherenceHabit(userId, guildId, {
+      timeMinutes,
+      voiceChannelId,
+      playMp3: mp3Raw ? mp3Raw === 'true' : undefined,
+      windowMinutes: windowMinutes ? Math.floor(windowMinutes) : undefined,
+    });
+    await interaction.reply({ content: `✅ Heart coherence habit updated.\n${describeHeartCoherence(habit)}`, flags: MessageFlags.Ephemeral });
     return;
   }
-  if (interaction.customId === 'settings_notion_connect_modal') {
+
+  if (interaction.customId === 'settings_env_modal') {
+    if (!guildId) {
+      await interaction.reply({ content: '❌ Prebuilt habits are configured inside a server.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const flags = await getUserFeatureFlags(userId);
+    if (!flags.environmentHabitEnabled) {
+      await interaction.reply({ content: '❌ Enable the Environment optimization habit flag first.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const modeRaw = field('mode').toLowerCase();
+    if (modeRaw && modeRaw !== 'every' && modeRaw !== 'daily') {
+      await interaction.reply({ content: '❌ Mode must be `every` or `daily`.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const windowRaw = field('window');
+    const windowMinutes = windowRaw ? Number(windowRaw) : undefined;
+    if (windowRaw && (!Number.isFinite(windowMinutes) || Number(windowMinutes) <= 0)) {
+      await interaction.reply({ content: '❌ Window must be a positive number of minutes.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const clearRaw = field('clear_examples').toLowerCase();
+    if (clearRaw && clearRaw !== 'true' && clearRaw !== 'false') {
+      await interaction.reply({ content: '❌ Clear examples must be `true` or `false`.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (modeRaw) await setEnvironmentMode(userId, guildId, modeRaw === 'every' ? 'every' : 'daily');
+    if (windowMinutes) await setEnvironmentWindow(userId, guildId, Math.floor(windowMinutes));
+    if (clearRaw === 'true') await clearEnvironmentExamples(userId, guildId);
+    const habit = await getEnvironmentHabit(userId, guildId);
+    const config = habit ? (parseHabitConfig(habit) as any) : {};
+    await interaction.reply({
+      content:
+        `✅ Environment habit updated.\nMode: ${config.mode === 'every' ? 'every session' : 'first session of the day'} • ` +
+        `Examples: ${(config.examples ?? []).length} • Window: ${envWindowMinutes({ mode: 'daily', examples: [], windowMinutes: config.windowMinutes })}m`,
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  if (interaction.customId === 'settings_notion_modal') {
     if (!guildId) {
       await interaction.reply({ content: '❌ Server-only.', flags: MessageFlags.Ephemeral });
       return;
@@ -493,12 +675,29 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
       await interaction.reply({ content: '❌ `NOTION_API_TOKEN` is not set in .env.', flags: MessageFlags.Ephemeral });
       return;
     }
-    const databaseId = extractNotionDatabaseId(field('database_id'));
+    const label = field('label') || 'default';
+    const databaseRaw = field('database_id');
+
+    if (!databaseRaw) {
+      const config = loadConfig();
+      const connections = config.guilds[guildId]?.notionCalendar;
+      const connection = connections?.[label];
+      if (!connection || connection.userId !== userId) {
+        await interaction.reply({ content: `❌ No Notion database "${label}" found for you.`, flags: MessageFlags.Ephemeral });
+        return;
+      }
+      delete connections![label];
+      if (Object.keys(connections!).length === 0) delete config.guilds[guildId].notionCalendar;
+      saveConfig(config);
+      await interaction.reply({ content: `✅ Disconnected Notion database "${label}".`, flags: MessageFlags.Ephemeral });
+      return;
+    }
+
+    const databaseId = extractNotionDatabaseId(databaseRaw);
     if (!databaseId) {
       await interaction.reply({ content: '❌ Invalid Notion database ID or URL.', flags: MessageFlags.Ephemeral });
       return;
     }
-    const label = field('label') || 'default';
     const dateProperty = field('date_property') || undefined;
     const titleProperty = field('title_property') || undefined;
     try {
@@ -518,24 +717,6 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
       await interaction.reply({ content: `❌ Could not connect Notion database: ${error.message}`, flags: MessageFlags.Ephemeral });
     }
     return;
-  }
-  if (interaction.customId === 'settings_notion_disconnect_modal') {
-    if (!guildId) {
-      await interaction.reply({ content: '❌ Server-only.', flags: MessageFlags.Ephemeral });
-      return;
-    }
-    const label = field('label') || 'default';
-    const config = loadConfig();
-    const connections = config.guilds[guildId]?.notionCalendar;
-    const connection = connections?.[label];
-    if (!connection || connection.userId !== userId) {
-      await interaction.reply({ content: `❌ No Notion database "${label}" found for you.`, flags: MessageFlags.Ephemeral });
-      return;
-    }
-    delete connections![label];
-    if (Object.keys(connections!).length === 0) delete config.guilds[guildId].notionCalendar;
-    saveConfig(config);
-    await interaction.reply({ content: `✅ Disconnected Notion database "${label}".`, flags: MessageFlags.Ephemeral });
   }
 }
 

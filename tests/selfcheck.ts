@@ -1,5 +1,6 @@
 import assert from 'assert';
 import { NOTIFICATION_FEATURES, parseRouteInput } from '../src/services/notificationService';
+import { FEATURE_FLAGS } from '../src/utils/featureFlags';
 import { applyFailure, formatMinutesAsHHMM, parseHHMMToMinutes } from '../src/services/customHabitService';
 import {
   DEFAULT_ENV_WINDOW_MINUTES,
@@ -37,6 +38,11 @@ check('notification features are unique', () => {
   assert.ok(keys.includes('break_reminder'));
   assert.ok(keys.includes('session'));
   assert.ok(keys.includes('calendar'));
+});
+
+check('feature flags fit in one select menu and have unique names', () => {
+  assert.ok(FEATURE_FLAGS.length <= 25, 'Discord select menus allow at most 25 options');
+  assert.strictEqual(new Set(FEATURE_FLAGS.map(f => f.name)).size, FEATURE_FLAGS.length);
 });
 
 check('habit time helpers round-trip', () => {

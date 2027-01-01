@@ -11,7 +11,7 @@ import {
 import { ResolvedAiConfig } from '../types';
 import { logError } from '../utils/errorLogger';
 import { recordBreakReasonFromMessage } from '../services/breakReasonService';
-import { handleEnvPhotoMessage } from '../services/prebuiltHabitService';
+import { handleEnvExampleMessage, handleEnvPhotoMessage } from '../services/prebuiltHabitService';
 
 export const name = Events.MessageCreate;
 
@@ -244,6 +244,7 @@ export async function execute(message: Message): Promise<void> {
 
     // Message-driven flows (break reasons, environment photos) consume the reply first.
     if (await recordBreakReasonFromMessage(message)) return;
+    if (await handleEnvExampleMessage(message)) return;
     if (await handleEnvPhotoMessage(message)) return;
 
     const config = getAiConfig();

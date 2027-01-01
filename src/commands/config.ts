@@ -17,21 +17,21 @@ import { getAuthUrl } from '../services/googleAuth';
 import { getDb } from '../database/db';
 import { dbGet } from '../database/helpers';
 import { buildDailySummaryMessage, sendToSummaryPlace } from '../services/summaryService';
-import { buildTextInput, clip } from '../utils/discordComponents';
+import { buildTextInput } from '../utils/discordComponents';
 import { loadConfig, saveConfig } from '../utils/config';
 import { setErrorLoggerAdmin } from '../utils/errorLogger';
 
-const PAGE_COUNT = 3;
+const PAGE_COUNT = 2;
 
 export const data = new SlashCommandBuilder()
   .setName('config')
-  .setDescription('Multipage admin configuration interface (edits via buttons and forms)')
+  .setDescription('Admin configuration interface (server, AI, and calendar connections)')
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 async function buildConfigPage(
   interaction: ChatInputCommandInteraction | ButtonInteraction | ModalSubmitInteraction,
   page: number
-): Promise<{ embeds: EmbedBuilder[]; components: Array<ActionRowBuilder<ButtonBuilder>> }> {
+): Promise<{ embeds: EmbedBuilder[]; components: Array<ActionRowBuilder<any>> }> {
   const config = loadConfig();
   const guildConfig = interaction.guildId ? config.guilds[interaction.guildId] : undefined;
   const safePage = ((page % PAGE_COUNT) + PAGE_COUNT) % PAGE_COUNT;
@@ -43,102 +43,89 @@ async function buildConfigPage(
       .setTitle('⚙️ Pact Configuration')
       .addFields(
         {
+          name: 'Server & Reminders',
+          value: [
+            `Task-start reminder delay: ${config.reminderDelayMinutes} min`,
+            `Error-log admin: ${config.adminUserId ? `<@${config.adminUserId}>` : 'not set'}`,
+            `Focus voice channel: ${guildConfig?.voiceChannelId ? `<#${guildConfig.voiceChannelId}>` : 'not set'}`,
+            `Session log channel: ${guildConfig?.logChannelId ? `<#${guildConfig.logChannelId}>` : 'not set'}`,
+          ].join('\n'),
+        },
+        {
           name: 'AI Chatbot',
           value: [
             `Enabled: ${config.ai?.enabled ? 'yes' : 'no'}`,
             `Model: \`${config.ai?.model}\``,
             `Decision model: \`${config.ai?.decisionModel}\``,
-            `History limit: ${config.ai?.historyLimit}`,
-            `Follow-up messages: ${config.ai?.followUpMessages}`,
-            `Reasoning: ${config.ai?.reasoning}`,
-            `Max tokens: ${config.ai?.maxTokens}`,
+            `History limit: ${config.ai?.historyLimit} • Follow-ups: ${config.ai?.followUpMessages}`,
+            `Reasoning: ${config.ai?.reasoning} • Max tokens: ${config.ai?.maxTokens}`,
           ].join('\n'),
         },
         {
-          name: 'Reminders & Admin',
-          value: [
-            `Task-start reminder delay: ${config.reminderDelayMinutes} min`,
-            `Error-log admin: ${config.adminUserId ? `<@${config.adminUserId}>` : 'not set'}`,
-          ].join('\n'),
-        },
-        {
-          name: 'Server',
-          value: guildConfig
-            ? [
-                `Focus voice channel: ${guildConfig.voiceChannelId ? `<#${guildConfig.voiceChannelId}>` : 'not set'}`,
-                `Session log channel: ${guildConfig.logChannelId ? `<#${guildConfig.logChannelId}>` : 'not set'}`,
-                `Google calendars: ${Object.keys(guildConfig.googleCalendar ?? {}).length}`,
-                `Notion databases: ${Object.keys(guildConfig.notionCalendar ?? {}).length}`,
-              ].join('\n')
-            : 'No server configuration yet.',
+          name: 'Connections',
+          value: `Google calendars: ${Object.keys(guildConfig?.googleCalendar ?? {}).length} • Notion databases: ${Object.keys(guildConfig?.notionCalendar ?? {}).length}\nSee the Connections page for details.`,
         }
       )
       .setFooter({ text: `Page 1 / ${PAGE_COUNT} • /config` });
-  } else if (safePage === 1) {
-    const calendars = Object.entries(guildConfig?.googleCalendar ?? {});
-    embed = new EmbedBuilder()
-      .setColor(0x5865f2)
-      .setTitle('📅 Google Calendar Connections')
-      .setDescription(
-        calendars.length
-          ? calendars.map(([label, cal]) => `**${label}** — <@${cal.userId}>\nCalendar: \`${cal.calendarId}\``).join('\n\n')
-          : 'No Google Calendars configured yet. Use the Calendar button below to add one.'
-      )
-      .setFooter({ text: `Page 2 / ${PAGE_COUNT} • /config` });
   } else {
+    const calendars = Object.entries(guildConfig?.googleCalendar ?? {});
     const notion = Object.entries(guildConfig?.notionCalendar ?? {});
     embed = new EmbedBuilder()
       .setColor(0x5865f2)
-      .setTitle('🗓️ Notion Connections')
-      .setDescription(
-        notion.length
-          ? notion
-              .map(
-                ([label, cal]) =>
-                  `**${label}** — <@${cal.userId}>\nDatabase: \`${cal.databaseId}\` • Date: \`${cal.dateProperty ?? 'auto'}\` • Title: \`${cal.titleProperty ?? 'auto'}\``
-              )
-              .join('\n\n')
-          : 'No Notion databases connected yet. Users connect via `/settings`.'
+      .setTitle('📅 Connections')
+      .addFields(
+        {
+          name: 'Google Calendars',
+          value: calendars.length
+            ? calendars
+                .map(([label, cal]) => `**${label}** — <@${cal.userId}>\nCalendar: \`${cal.calendarId}\``)
+                .join('\n\n')
+                .slice(0, 1024)
+            : 'No Google Calendars configured yet.',
+        },
+        {
+          name: 'Notion Databases',
+          value: notion.length
+            ? notion
+                .map(
+                  ([label, cal]) =>
+                    `**${label}** — <@${cal.userId}>\nDatabase: \`${cal.databaseId}\` • Date: \`${cal.dateProperty ?? 'auto'}\` • Title: \`${cal.titleProperty ?? 'auto'}\``
+                )
+                .join('\n\n')
+                .slice(0, 1024)
+            : 'No Notion databases connected yet. Users connect via `/settings`.',
+        }
       )
-      .setFooter({ text: `Page 3 / ${PAGE_COUNT} • /config` });
+      .setFooter({ text: `Page 2 / ${PAGE_COUNT} • /config` });
   }
 
-  const rows: Array<ActionRowBuilder<ButtonBuilder>> = [
+  const rows: Array<ActionRowBuilder<any>> = [
     new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder().setCustomId(`config_page:${(safePage - 1 + PAGE_COUNT) % PAGE_COUNT}`).setLabel('Previous').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`config_page:${(safePage + 1) % PAGE_COUNT}`).setLabel('Next').setStyle(ButtonStyle.Primary)
     ),
   ];
+
   if (safePage === 0) {
     rows.push(
       new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId('config_edit_ai').setLabel('Edit AI').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('config_edit_reminder').setLabel('Reminder').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('config_edit_admin').setLabel('Admin').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('config_edit_setup').setLabel('Setup').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('config_edit_calendar').setLabel('Calendar').setStyle(ButtonStyle.Primary)
+        new ButtonBuilder().setCustomId('config_edit_server').setLabel('Server & Reminders').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('config_edit_ai').setLabel('AI Chatbot').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('config_edit_calendar').setLabel('Google Calendar').setStyle(ButtonStyle.Primary)
       )
     );
-    rows.push(
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId('config_debug_summary').setLabel('Send Debug Summary').setStyle(ButtonStyle.Secondary)
-      )
-    );
-  } else if (safePage === 1) {
+  } else {
+    const calendarButtons = [
+      new ButtonBuilder().setCustomId('config_edit_calendar').setLabel('Google Calendar').setStyle(ButtonStyle.Primary),
+    ];
     try {
-      rows.push(
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder().setCustomId('config_edit_calendar').setLabel('Edit Calendar').setStyle(ButtonStyle.Primary),
-          new ButtonBuilder().setLabel('Calendar Auth').setStyle(ButtonStyle.Link).setURL(getAuthUrl())
-        )
+      calendarButtons.push(
+        new ButtonBuilder().setLabel('Calendar Auth').setStyle(ButtonStyle.Link).setURL(getAuthUrl()) as any
       );
     } catch {
-      rows.push(
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder().setCustomId('config_edit_calendar').setLabel('Edit Calendar').setStyle(ButtonStyle.Primary)
-        )
-      );
+      // OAuth URL unavailable (missing credentials); omit the link button.
     }
+    rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...calendarButtons));
   }
   return { embeds: [embed], components: rows };
 }
@@ -155,7 +142,17 @@ export async function handleConfigButton(interaction: ButtonInteraction): Promis
   }
   const config = loadConfig();
   const modal = new ModalBuilder();
-  if (interaction.customId === 'config_edit_ai') {
+  if (interaction.customId === 'config_edit_server') {
+    const guild = interaction.guildId ? config.guilds[interaction.guildId] : undefined;
+    modal.setCustomId('config_server_modal').setTitle('Server & Reminders');
+    modal.addComponents(
+      textField('delay_minutes', 'Reminder delay minutes after task start (0-60)', true, String(config.reminderDelayMinutes)),
+      textField('admin_user', 'Error-log admin user ID (blank keep, none clear)', false, config.adminUserId ?? ''),
+      textField('voice_channel', 'Focus voice channel ID (blank keep)', false, guild?.voiceChannelId ?? ''),
+      textField('log_channel', 'Session log channel/thread ID (blank keep)', false, guild?.logChannelId ?? ''),
+      textField('debug_summary_user', 'Send debug summary to user ID (optional)', false)
+    );
+  } else if (interaction.customId === 'config_edit_ai') {
     modal.setCustomId('config_ai_modal').setTitle('Edit AI Chatbot');
     modal.addComponents(
       textField('enabled', 'Enabled (true/false)', true, String(Boolean(config.ai?.enabled))),
@@ -164,22 +161,6 @@ export async function handleConfigButton(interaction: ButtonInteraction): Promis
       textField('history_limit', 'History limit (1-100)', false, String(config.ai?.historyLimit ?? 10)),
       textField('follow_up_messages', 'Follow-up messages (0-100)', false, String(config.ai?.followUpMessages ?? 10))
     );
-  } else if (interaction.customId === 'config_edit_reminder') {
-    modal.setCustomId('config_reminder_modal').setTitle('Edit Reminder Delay');
-    modal.addComponents(textField('delay_minutes', 'Delay minutes after task start (0-60)', true, String(config.reminderDelayMinutes)));
-  } else if (interaction.customId === 'config_edit_admin') {
-    modal.setCustomId('config_admin_modal').setTitle('Set Error-Log Admin');
-    modal.addComponents(textField('user_id', 'Admin Discord user ID', true, config.adminUserId ?? ''));
-  } else if (interaction.customId === 'config_edit_setup') {
-    const guild = interaction.guildId ? config.guilds[interaction.guildId] : undefined;
-    modal.setCustomId('config_setup_modal').setTitle('Setup Channels');
-    modal.addComponents(
-      textField('voice_channel_id', 'Focus voice channel ID', true, guild?.voiceChannelId ?? ''),
-      textField('log_channel_id', 'Session log channel/thread ID (optional)', false, guild?.logChannelId ?? '')
-    );
-  } else if (interaction.customId === 'config_debug_summary') {
-    modal.setCustomId('config_debug_summary_modal').setTitle('Send Debug Summary');
-    modal.addComponents(textField('user_id', 'User ID (leave empty for yourself)', false));
   } else if (interaction.customId === 'config_edit_calendar') {
     modal.setCustomId('config_calendar_modal').setTitle('Add or Remove Google Calendar');
     modal.addComponents(
@@ -195,10 +176,95 @@ export async function handleConfigButton(interaction: ButtonInteraction): Promis
   await interaction.showModal(modal);
 }
 
+async function sendDebugSummary(interaction: ModalSubmitInteraction, targetId: string): Promise<void> {
+  const guildId = interaction.guildId;
+  const userSettings = await dbGet<any>(getDb(), 'SELECT * FROM user_settings WHERE user_id = ?', [targetId]);
+  const settings = {
+    ...(userSettings ?? {}),
+    user_id: targetId,
+    guild_id: guildId,
+    timezone: userSettings?.timezone ?? 'UTC',
+    dm_summary_enabled: userSettings?.dm_summary_enabled ?? 0,
+  };
+  const message = await buildDailySummaryMessage(settings, { debug: true });
+  const sent = await sendToSummaryPlace(
+    interaction.client,
+    settings,
+    { embeds: message.embeds, files: message.files },
+    `<@${targetId}> (Debug summary requested by <@${interaction.user.id}>)`
+  );
+  console.log(sent ? `✅ Sent debug summary for ${targetId}` : `❌ Could not deliver debug summary for ${targetId}`);
+}
+
 export async function handleConfigModal(interaction: ModalSubmitInteraction): Promise<void> {
   const config = loadConfig();
   const guildId = interaction.guildId;
   const field = (id: string) => interaction.fields.getTextInputValue(id).trim();
+
+  if (interaction.customId === 'config_server_modal') {
+    const delay = Number(field('delay_minutes'));
+    if (!Number.isFinite(delay) || delay < 0 || delay > 60) {
+      await interaction.reply({ content: '❌ Delay must be 0-60 minutes.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+
+    const adminRaw = field('admin_user');
+    if (adminRaw && !/^\d+$/.test(adminRaw) && !/^none$/i.test(adminRaw)) {
+      await interaction.reply({ content: '❌ Invalid admin user ID.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+
+    const cleanId = (value: string) => value.replace(/^<#(\d+)>$/, '$1');
+    const voice = cleanId(field('voice_channel'));
+    const log = cleanId(field('log_channel'));
+    if ((voice || log) && !guildId) {
+      await interaction.reply({ content: '❌ Channel setup requires a server.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const guild = interaction.guild;
+    for (const [name, value] of [['voice', voice], ['log', log]] as const) {
+      if (!value) continue;
+      if (!/^\d+$/.test(value)) {
+        await interaction.reply({ content: `❌ Invalid ${name} channel ID.`, flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const channel = guild?.channels.cache.get(value) ?? (await guild?.channels.fetch(value).catch(() => null));
+      if (!channel) {
+        await interaction.reply({ content: `❌ ${name === 'voice' ? 'Voice' : 'Log'} channel not found in this server.`, flags: MessageFlags.Ephemeral });
+        return;
+      }
+    }
+
+    config.reminderDelayMinutes = Math.floor(delay);
+    if (/^none$/i.test(adminRaw)) {
+      delete config.adminUserId;
+    } else if (adminRaw) {
+      config.adminUserId = adminRaw;
+      setErrorLoggerAdmin(adminRaw);
+    }
+    if (guildId && (voice || log)) {
+      if (!config.guilds[guildId]) config.guilds[guildId] = {};
+      if (voice) config.guilds[guildId].voiceChannelId = voice;
+      if (log) config.guilds[guildId].logChannelId = log;
+    }
+    saveConfig(config);
+
+    const debugTarget = field('debug_summary_user');
+    if (debugTarget && !/^\d+$/.test(debugTarget)) {
+      await interaction.reply({ content: '✅ Server configuration updated. ❌ Debug summary skipped: invalid user ID.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (debugTarget) await sendDebugSummary(interaction, debugTarget);
+
+    await interaction.reply({
+      content:
+        `✅ Server configuration updated.\nReminder delay: ${config.reminderDelayMinutes} min • ` +
+        `Admin: ${config.adminUserId ? `<@${config.adminUserId}>` : 'not set'}` +
+        (debugTarget ? `\n📨 Debug summary sent to <@${debugTarget}>.` : ''),
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
 
   if (interaction.customId === 'config_ai_modal') {
     const ai: any = config.ai ?? (config.ai = {} as any);
@@ -216,77 +282,7 @@ export async function handleConfigModal(interaction: ModalSubmitInteraction): Pr
     await interaction.reply({ content: '✅ AI configuration updated.', flags: MessageFlags.Ephemeral });
     return;
   }
-  if (interaction.customId === 'config_reminder_modal') {
-    const delay = Number(field('delay_minutes'));
-    if (!Number.isFinite(delay) || delay < 0 || delay > 60) {
-      await interaction.reply({ content: '❌ Delay must be 0-60 minutes.', flags: MessageFlags.Ephemeral });
-      return;
-    }
-    config.reminderDelayMinutes = Math.floor(delay);
-    saveConfig(config);
-    await interaction.reply({ content: `✅ Reminder delay updated to ${config.reminderDelayMinutes} minute(s).`, flags: MessageFlags.Ephemeral });
-    return;
-  }
-  if (interaction.customId === 'config_admin_modal') {
-    const userId = field('user_id');
-    if (!/^\d+$/.test(userId)) {
-      await interaction.reply({ content: '❌ Invalid user ID.', flags: MessageFlags.Ephemeral });
-      return;
-    }
-    config.adminUserId = userId;
-    saveConfig(config);
-    setErrorLoggerAdmin(userId);
-    await interaction.reply({ content: `✅ Error-log admin set to <@${userId}>.`, flags: MessageFlags.Ephemeral });
-    return;
-  }
-  if (interaction.customId === 'config_setup_modal') {
-    if (!guildId) {
-      await interaction.reply({ content: '❌ Server-only.', flags: MessageFlags.Ephemeral });
-      return;
-    }
-    if (!config.guilds[guildId]) config.guilds[guildId] = {};
-    const cleanId = (value: string) => value.replace(/^<#(\d+)>$/, '$1');
-    const voice = cleanId(field('voice_channel_id'));
-    const log = cleanId(field('log_channel_id'));
-    const guild = interaction.guild;
-    for (const [name, value] of [['voice', voice], ['log', log]] as const) {
-      if (!value) continue;
-      if (!/^\d+$/.test(value)) {
-        await interaction.reply({ content: `❌ Invalid ${name} channel ID.`, flags: MessageFlags.Ephemeral });
-        return;
-      }
-      const channel = guild?.channels.cache.get(value) ?? await guild?.channels.fetch(value).catch(() => null);
-      if (!channel) {
-        await interaction.reply({ content: `❌ ${name === 'voice' ? 'Voice' : 'Log'} channel not found in this server.`, flags: MessageFlags.Ephemeral });
-        return;
-      }
-    }
-    if (voice) config.guilds[guildId].voiceChannelId = voice;
-    if (log) config.guilds[guildId].logChannelId = log;
-    saveConfig(config);
-    await interaction.reply({ content: '✅ Channel setup updated.', flags: MessageFlags.Ephemeral });
-    return;
-  }
-  if (interaction.customId === 'config_debug_summary_modal') {
-    const targetId = field('user_id') || interaction.user.id;
-    const userSettings = await dbGet<any>(getDb(), 'SELECT * FROM user_settings WHERE user_id = ?', [targetId]);
-    const settings = {
-      ...(userSettings ?? {}),
-      user_id: targetId,
-      guild_id: guildId,
-      timezone: userSettings?.timezone ?? 'UTC',
-      dm_summary_enabled: userSettings?.dm_summary_enabled ?? 0,
-    };
-    const message = await buildDailySummaryMessage(settings, { debug: true });
-    const sent = await sendToSummaryPlace(
-      interaction.client,
-      settings,
-      { embeds: message.embeds, files: message.files },
-      `<@${targetId}> (Debug summary requested by <@${interaction.user.id}>)`
-    );
-    await interaction.reply({ content: sent ? `✅ Debug summary sent for <@${targetId}>.` : '❌ Could not deliver debug summary (no DM or channel configured).', flags: MessageFlags.Ephemeral });
-    return;
-  }
+
   if (interaction.customId === 'config_calendar_modal') {
     if (!guildId) {
       await interaction.reply({ content: '❌ Server-only.', flags: MessageFlags.Ephemeral });
@@ -326,7 +322,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     await interaction.editReply(await buildConfigPage(interaction, 0));
   } catch (error) {
     console.error('Error in /config command:', error);
-    if (interaction.replied || interaction.deferred) {
+    if (interaction.deferred || interaction.replied) {
       await interaction.editReply({ content: '❌ An error occurred while handling configuration.' }).catch(() => undefined);
     } else {
       await interaction.reply({ content: '❌ An error occurred while handling configuration.', flags: MessageFlags.Ephemeral }).catch(() => undefined);

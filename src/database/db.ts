@@ -299,6 +299,15 @@ function createTables(): void {
       )
     `);
 
+    // Users waiting to send an environment example photo (captured from their next message)
+    db.run(`
+      CREATE TABLE IF NOT EXISTS pending_env_examples (
+        user_id TEXT PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
     // Tracks weekly review prompts and next-day pings for missing plans
     db.run(`
       CREATE TABLE IF NOT EXISTS self_regulation_prompts (

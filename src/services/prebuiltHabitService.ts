@@ -256,6 +256,75 @@ export interface PendingEnvPhoto {
 
 // Hot-path guard: messageCreate checks this Set instead of the DB for every message.
 const pendingEnvUsers = new Set<string>();
+const pendingExampleUsers = new Set<string>();
+
+function findImageAttachment(message: Message) {
+  return message.attachments.find(
+    att => (att.contentType ?? '').startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(att.name ?? att.url)
+  );
+}
+
+export async function startEnvExampleCapture(userId: string, guildId: string): Promise<void> {
+  await dbRun(
+    getDb(),
+    `INSERT INTO pending_env_examples (user_id, guild_id, created_at)
+     VALUES (?, ?, datetime('now'))
+     ON CONFLICT(user_id) DO UPDATE SET guild_id = excluded.guild_id, created_at = datetime('now')`,
+    [userId, guildId]
+  );
+  pendingExampleUsers.add(userId);
+}
+
+async function clearEnvExampleCapture(userId: string): Promise<void> {
+  pendingExampleUsers.delete(userId);
+  await dbRun(getDb(), 'DELETE FROM pending_env_examples WHERE user_id = ?', [userId]);
+}
+
+/**
+ * Capture an example photo from the user's next message (photo + optional
+ * caption used as the judge instructions).
+ */
+export async function handleEnvExampleMessage(message: Message): Promise<boolean> {
+  const userId = message.author.id;
+  if (!pendingExampleUsers.has(userId)) return false;
+
+  const row = await dbGet<{ guild_id: string }>(
+    getDb(),
+    'SELECT guild_id FROM pending_env_examples WHERE user_id = ?',
+    [userId]
+  );
+  if (!row) {
+    pendingExampleUsers.delete(userId);
+    return false;
+  }
+
+  const text = message.content.trim();
+  const attachment = findImageAttachment(message);
+  let reply: string;
+
+  if (!attachment && /^cancel$/i.test(text)) {
+    await clearEnvExampleCapture(userId);
+    reply = 'Cancelled environment example capture.';
+  } else if (!attachment) {
+    reply = 'Send a photo with optional instructions as the caption, or type `cancel`.';
+  } else {
+    await clearEnvExampleCapture(userId);
+    const result = await addEnvironmentExample(userId, row.guild_id, {
+      url: attachment.url,
+      contentType: attachment.contentType,
+      name: attachment.name,
+      instructions: text || undefined,
+    });
+    reply = result
+      ? `✅ Example photo added (${result.count} total)${text ? ` with instructions: "${text.slice(0, 120)}"` : ''}.`
+      : '❌ Could not save that example photo. Make sure the environment optimization habit is enabled and try again.';
+  }
+
+  if (message.channel.isSendable()) {
+    await message.reply({ content: reply, allowedMentions: { parse: [] } }).catch(() => undefined);
+  }
+  return true;
+}
 
 async function getPendingEnvRow(userId: string): Promise<PendingEnvPhoto | undefined> {
   return dbGet<PendingEnvPhoto>(getDb(), 'SELECT * FROM pending_env_photos WHERE user_id = ?', [userId]);
@@ -361,9 +430,7 @@ export async function handleEnvPhotoMessage(message: Message): Promise<boolean> 
     return false;
   }
 
-  const attachment = message.attachments.find(
-    att => (att.contentType ?? '').startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(att.name ?? att.url)
-  );
+  const attachment = findImageAttachment(message);
   if (!attachment) return false;
 
   await clearPendingEnvPhoto(message.author.id);
@@ -578,6 +645,11 @@ export function startPrebuiltHabitScheduler(client: Client): void {
       for (const row of rows) pendingEnvUsers.add(row.user_id);
     })
     .catch(error => console.error('Error loading pending environment photos:', error));
+  dbAll<{ user_id: string }>(getDb(), 'SELECT user_id FROM pending_env_examples')
+    .then(rows => {
+      for (const row of rows) pendingExampleUsers.add(row.user_id);
+    })
+    .catch(error => console.error('Error loading pending environment examples:', error));
 
   const runCheck = () => {
     checkHeartCoherenceReminders(client)

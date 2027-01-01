@@ -15,7 +15,7 @@ import { dbGet, dbRun } from '../database/helpers';
 import { handleStatsPageButton } from '../commands/stats';
 import { handleStatusPageButton, handleStatusModal } from '../commands/status';
 import { handleConfigButton, handleConfigModal } from '../commands/config';
-import { handleSettingsButton, handleSettingsModal } from '../commands/settings';
+import { handleSettingsButton, handleSettingsModal, handleSettingsSelectMenu } from '../commands/settings';
 import { handleHabitsButton, handleHabitsModal } from '../commands/habits';
 import { handleNotesButton, handleNotesModal } from '../commands/notes';
 import { handleNoteButton } from '../services/noteService';
@@ -64,6 +64,8 @@ export async function execute(interaction: Interaction): Promise<void> {
       await handleBreakSelection(interaction);
     } else if (interaction.customId === 'select_task') {
       await handleTaskSelection(interaction);
+    } else if (interaction.customId === 'settings_flags_select') {
+      await handleSettingsSelectMenu(interaction);
     }
   } else if (interaction.isModalSubmit()) {
     if (interaction.customId === 'custom_break_modal') {
