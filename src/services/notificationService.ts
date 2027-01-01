@@ -38,18 +38,9 @@ async function legacyRoute(userId: string, feature: NotificationFeature): Promis
   return legacyRouteFromSettings(feature, settings);
 }
 
-function serverDefaultRoute(feature: NotificationFeature, guildId?: string | null): NotificationRoute | null {
-  if (feature !== 'session' || !guildId || guildId === 'dm') return null;
-  const guildConfig = loadConfig().guilds[guildId];
-  if (!guildConfig?.focusInterface) return null;
-  if (guildConfig.focusInterface === 'dm') return { mode: 'dm', channelId: null };
-  return guildConfig.logChannelId ? { mode: 'channel', channelId: guildConfig.logChannelId } : null;
-}
-
 export async function getNotificationRoute(
   userId: string,
-  feature: NotificationFeature,
-  guildId?: string | null
+  feature: NotificationFeature
 ): Promise<NotificationRoute> {
   const row = await dbGet<{ mode: string; channel_id?: string | null }>(
     getDb(),
@@ -59,7 +50,7 @@ export async function getNotificationRoute(
   if (row) {
     return { mode: row.mode === 'dm' ? 'dm' : 'channel', channelId: row.channel_id ?? null };
   }
-  return serverDefaultRoute(feature, guildId) ?? legacyRoute(userId, feature);
+  return legacyRoute(userId, feature);
 }
 
 export async function setNotificationRoute(
@@ -80,10 +71,7 @@ export async function setNotificationRoute(
   );
 }
 
-export async function getNotificationRoutes(
-  userId: string,
-  guildId?: string | null
-): Promise<Record<NotificationFeature, NotificationRoute>> {
+export async function getNotificationRoutes(userId: string): Promise<Record<NotificationFeature, NotificationRoute>> {
   const [rows, settings] = await Promise.all([
     dbAll<{ feature: string; mode: string; channel_id?: string | null }>(
       getDb(),
@@ -102,7 +90,7 @@ export async function getNotificationRoutes(
     const row = explicit.get(key);
     routes[key] = row
       ? { mode: row.mode === 'dm' ? 'dm' : 'channel', channelId: row.channel_id ?? null }
-      : serverDefaultRoute(key, guildId) ?? legacyRouteFromSettings(key, settings);
+      : legacyRouteFromSettings(key, settings);
   }
   return routes;
 }
@@ -132,7 +120,7 @@ export async function sendNotification(
   payload: NotificationPayload
 ): Promise<{ sent: boolean; message?: Message }> {
   try {
-    const route = await getNotificationRoute(userId, feature, guildId);
+    const route = await getNotificationRoute(userId, feature);
     const asPayload = (typeof payload === 'string' ? { content: payload } : payload) as any;
 
     if (route.mode === 'dm') {
@@ -176,8 +164,8 @@ export function parseRouteInput(value: string): { mode: 'dm' | 'channel'; channe
   return { mode: 'channel', channel: trimmed };
 }
 
-export async function describeRoutes(userId: string, guildId?: string | null): Promise<string> {
-  const routes = await getNotificationRoutes(userId, guildId);
+export async function describeRoutes(userId: string): Promise<string> {
+  const routes = await getNotificationRoutes(userId);
   return NOTIFICATION_FEATURES.map(({ key, label }) => {
     const route = routes[key];
     const dest = route.mode === 'dm' ? 'DM' : route.channelId ? `<#${route.channelId}>` : 'not configured';

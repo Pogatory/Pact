@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 4.2.0
+**Version:** 4.3.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -44,6 +44,14 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🧱 **Reliability**: WAL-mode SQLite with extra indexes and clean shutdown checkpoints, scheduler overlap guards, timer restoration for open sessions/breaks after restarts, and component-limit validation for Discord modals
 
 > **Removed features:** The token/gacha system and daily `/habits submit` tracker were removed; the custom habit tracker is the active habit system. Their code is preserved in [`archive/`](archive/README.md) for future reuse.
+
+## What's New in 4.3.0
+
+- **Focus channel deduplication**: removed the admin `Default focus interface` field from `/config`; focus interface (DM or channel) is configured per user in `/settings` → Delivery.
+- **Voice channel editing fix**: modal prefills like `<#123456789>` now resolve correctly, so re-opening Heart coherence (or any channel field) keeps the existing channel instead of forcing you to re-enter its name. Both heart coherence and focus voice channel IDs are validated as voice channels.
+- **Accountability alerts**: `/status` → Accountability now has an **Alerts** button with three explicit `true`/`false` fields (not-started, completion, habit missed) instead of the comma-separated alerts syntax.
+- **New prebuilt habit — Next day prioritization**: toggleable under the Habit tracker flag. At the same time as the daily summary, the bot looks at tomorrow's calendar and sends a task picker asking for tomorrow's most important task (or a confirmation button when no tasks exist). The habit completion counts for the next day.
+- Version bumped to 4.3.0.
 
 ## What's New in 4.2.0
 
@@ -243,6 +251,12 @@ Prebuilt habits require the **Habit tracker** feature flag (`habitTrackingEnable
 - When you join, the bot joins the channel and plays `assets/heart-coherence.mp3` (rename/replace that file or set `HEART_COHERENCE_MP3_PATH`). If mp3 playback is off, or the mp3 file is missing, the habit completes on join
 - The habit is marked done when the mp3 finishes or you leave the voice channel
 - Being within 5 minutes of the join time counts as on time; joining later counts as late; joining after the window closes is ignored
+
+**Next day prioritization**
+- Toggleable prebuilt habit; no setup needed
+- When the daily summary is sent, the bot also sends a message with tomorrow's tasks from your calendar/Notion and a select menu to pick the most important one
+- If no tasks are scheduled tomorrow, it asks for a confirmation button instead
+- The completion is recorded for the next day (the day being planned)
 
 **Environment optimization**
 - **Add example photo** button in `/settings`: send a photo in your next message (saved to `assets/env-examples/`, repeat for multiple environments); your message text becomes the judge AI instructions (e.g. "water bottle nearby, no phones visible"). Type `cancel` to stop. **Environment** button configures the mode and window

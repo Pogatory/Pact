@@ -12,6 +12,7 @@ import { completeSession, cancelSessionTimeout, handleTimeoutReviewButton, updat
 import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
 import { handleStatsPageButton } from '../commands/stats';
+import { handlePrioritizationButton, handlePrioritizationSelect } from '../services/prebuiltHabitService';
 import { handleStatusPageButton, handleStatusModal } from '../commands/status';
 import { handleConfigButton, handleConfigModal } from '../commands/config';
 import { handleSettingsButton, handleSettingsModal, handleSettingsSelectMenu } from '../commands/settings';
@@ -66,6 +67,8 @@ export async function execute(interaction: Interaction): Promise<void> {
         await handleTaskSelection(interaction);
       } else if (interaction.customId === 'settings_flags_select' || interaction.customId === 'settings_prebuilt_select') {
         await handleSettingsSelectMenu(interaction);
+      } else if (interaction.customId.startsWith('prioritize_task:')) {
+        await handlePrioritizationSelect(interaction);
       }
     } else if (interaction.isModalSubmit()) {
       if (interaction.customId === 'custom_break_modal') {
@@ -84,7 +87,9 @@ export async function execute(interaction: Interaction): Promise<void> {
         await handleNotesModal(interaction);
       }
     } else if (interaction.isButton()) {
-      if (interaction.customId.startsWith('timeout_review:')) {
+      if (interaction.customId.startsWith('prioritize_none:')) {
+        await handlePrioritizationButton(interaction);
+      } else if (interaction.customId.startsWith('timeout_review:')) {
         await handleTimeoutReviewButton(interaction);
       } else if (interaction.customId.startsWith('session_')) {
         await handleSessionButton(interaction);

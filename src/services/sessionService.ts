@@ -130,7 +130,7 @@ async function resolveFocusDestination(
   guildId: string,
   userId: string
 ): Promise<FocusDestination | null> {
-  const route = await getNotificationRoute(userId, 'session', guildId);
+  const route = await getNotificationRoute(userId, 'session');
   if (route.mode === 'dm') {
     const dm = await getDestinationByKey(client, guildId, userId, 'dm');
     if (dm) return dm;

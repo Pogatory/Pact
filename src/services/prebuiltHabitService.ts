@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { Client, Guild, Message, VoiceChannel } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, Guild, Message, MessageFlags, StringSelectMenuBuilder, VoiceChannel, type ButtonInteraction, type StringSelectMenuInteraction } from 'discord.js';
 import {
   AudioPlayerStatus,
   VoiceConnectionStatus,
@@ -26,10 +26,20 @@ import {
 } from './customHabitService';
 import { evaluateEnvironmentPhoto } from './habitDecisionService';
 import { sendNotification } from './notificationService';
-import { getDateKeyInTimeZone, getMinutesOfDayInTimeZone, getUserTimeZone } from '../utils/timezone';
+import { getUserTasks } from './taskService';
+import {
+  addDaysToDateKey,
+  formatTimeInTimeZone,
+  getDateKeyInTimeZone,
+  getDayBoundsInTimeZone,
+  getMinutesOfDayInTimeZone,
+  getUserTimeZone,
+  zonedDateTimeToUtcForDateKey,
+} from '../utils/timezone';
 
 export const HEART_COHERENCE_KIND = 'heart_coherence';
 export const ENVIRONMENT_HABIT_KIND = 'environment_optimization';
+export const NEXT_DAY_PRIORITIZATION_KIND = 'next_day_prioritization';
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
 export const HEART_COHERENCE_MP3 =
   process.env.HEART_COHERENCE_MP3_PATH || path.join(PROJECT_ROOT, 'assets', 'heart-coherence.mp3');
@@ -241,6 +251,7 @@ export async function setPrebuiltHabitEnabled(
   if (enabled) {
     if (kind === HEART_COHERENCE_KIND) await enableHeartCoherenceHabit(userId, guildId, {});
     else if (kind === ENVIRONMENT_HABIT_KIND) await enableEnvironmentHabit(userId, guildId);
+    else if (kind === NEXT_DAY_PRIORITIZATION_KIND) await enableNextDayPrioritizationHabit(userId, guildId);
     return;
   }
   await dbRun(
@@ -248,6 +259,215 @@ export async function setPrebuiltHabitEnabled(
     "UPDATE habit_definitions SET active = 0, updated_at = datetime('now') WHERE user_id = ? AND guild_id = ? AND kind = ? AND active = 1",
     [userId, guildId, kind]
   );
+}
+
+// ------------------------------------------------------ next day prioritization
+
+export interface PendingPrioritization {
+  id: number;
+  user_id: string;
+  guild_id: string;
+  prompt_date_key: string;
+  target_date_key: string;
+  tasks_json: string;
+  selected_task?: string | null;
+}
+
+export async function getNextDayPrioritizationHabit(
+  userId: string,
+  guildId: string
+): Promise<HabitRow | undefined> {
+  return getHabitByKind(userId, guildId, NEXT_DAY_PRIORITIZATION_KIND);
+}
+
+/** Habit completions are counted for the next day (the day being planned). */
+export async function enableNextDayPrioritizationHabit(
+  userId: string,
+  guildId: string
+): Promise<HabitRow> {
+  const timezone = await getUserTimeZone(userId, guildId);
+  const todayKey = getDateKeyInTimeZone(new Date(), timezone);
+  const settings = await dbGet<{ last_summary_date?: string }>(
+    getDb(),
+    'SELECT last_summary_date FROM user_settings WHERE user_id = ?',
+    [userId]
+  );
+  // Start on the target day of the next summary prompt.
+  const startDate = addDaysToDateKey(todayKey, settings?.last_summary_date === todayKey ? 2 : 1);
+  await ensurePrebuiltHabit({
+    userId,
+    guildId,
+    kind: NEXT_DAY_PRIORITIZATION_KIND,
+    name: 'Next day prioritization',
+    description: "Pick tomorrow's most important task when the daily summary is sent.",
+    completionTimeMinutes: null,
+    config: {},
+    startDate,
+  });
+  return (await getHabitByKind(userId, guildId, NEXT_DAY_PRIORITIZATION_KIND))!;
+}
+
+export async function sendNextDayPrioritizationPrompt(
+  client: Client,
+  userSettings: any,
+  now: Date = new Date()
+): Promise<boolean> {
+  try {
+    const userId = userSettings.user_id as string;
+    const guildId = userSettings.guild_id as string;
+    if (!userId || !guildId) return false;
+    if (!(await isHabitSystemEnabled(userId))) return false;
+    const habit = await getNextDayPrioritizationHabit(userId, guildId);
+    if (!habit) return false;
+
+    const timezone = await getUserTimeZone(userId, guildId);
+    const promptDateKey = getDateKeyInTimeZone(now, timezone);
+    const targetDateKey = addDaysToDateKey(promptDateKey, 1);
+
+    const existing = await dbGet<PendingPrioritization>(
+      getDb(),
+      'SELECT * FROM pending_prioritizations WHERE user_id = ? AND target_date_key = ?',
+      [userId, targetDateKey]
+    );
+    if (existing?.selected_task) return true;
+
+    const targetMidday = zonedDateTimeToUtcForDateKey(targetDateKey, 12, 0, timezone);
+    const { start, end } = getDayBoundsInTimeZone(targetMidday, timezone);
+    const tasks = await getUserTasks(guildId, userId, start, end).catch(error => {
+      console.error('Error loading next-day tasks for prioritization:', error);
+      return [];
+    });
+
+    const storedTasks = tasks.slice(0, 25).map(task => ({
+      id: task.id,
+      name: task.name,
+      start: task.start.toISOString(),
+      calendarLabel: task.calendarLabel,
+    }));
+    const tasksJson = JSON.stringify(storedTasks);
+
+    let rowId: number;
+    if (existing) {
+      rowId = existing.id;
+      await dbRun(
+        getDb(),
+        'UPDATE pending_prioritizations SET prompt_date_key = ?, tasks_json = ? WHERE id = ?',
+        [promptDateKey, tasksJson, rowId]
+      );
+    } else {
+      const result = await dbRun(
+        getDb(),
+        `INSERT INTO pending_prioritizations (user_id, guild_id, prompt_date_key, target_date_key, tasks_json)
+         VALUES (?, ?, ?, ?, ?)`,
+        [userId, guildId, promptDateKey, targetDateKey, tasksJson]
+      );
+      rowId = result.lastID;
+    }
+
+    if (storedTasks.length === 0) {
+      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`prioritize_none:${rowId}`)
+          .setLabel('Confirm no tasks tomorrow')
+          .setStyle(ButtonStyle.Secondary)
+      );
+      const { sent } = await sendNotification(client, guildId, userId, 'daily_summary', {
+        content: `<@${userId}> 🗓️ **Next day prioritization** — I found no tasks scheduled for tomorrow (${targetDateKey}). Confirm there are no tasks to complete this habit.`,
+        components: [row],
+      });
+      return sent;
+    }
+
+    const options = storedTasks.map((task, index) => ({
+      label: task.name.slice(0, 100),
+      description: `${formatTimeInTimeZone(task.start, timezone)} • ${task.calendarLabel}`.slice(0, 100),
+      value: String(index),
+    }));
+    const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`prioritize_task:${rowId}`)
+        .setPlaceholder("Choose tomorrow's most important task")
+        .addOptions(options)
+    );
+    const { sent } = await sendNotification(client, guildId, userId, 'daily_summary', {
+      content: `<@${userId}> 🗓️ **Next day prioritization** — pick the most important task for tomorrow (${targetDateKey}):`,
+      components: [row],
+    });
+    return sent;
+  } catch (error) {
+    console.error('Error sending next-day prioritization prompt:', error);
+    return false;
+  }
+}
+
+async function completePrioritization(
+  userId: string,
+  row: PendingPrioritization,
+  selectedTask: string
+): Promise<boolean> {
+  await dbRun(getDb(), 'UPDATE pending_prioritizations SET selected_task = ? WHERE id = ?', [selectedTask, row.id]);
+  if (!(await isHabitSystemEnabled(userId))) return false;
+  const habit = await getNextDayPrioritizationHabit(userId, row.guild_id);
+  if (!habit) return false;
+  await recordHabitOutcome({ habit, dateKey: row.target_date_key, onTime: null });
+  return true;
+}
+
+export async function handlePrioritizationSelect(interaction: StringSelectMenuInteraction): Promise<void> {
+  const rowId = Number(interaction.customId.split(':')[1]);
+  const row = Number.isFinite(rowId)
+    ? await dbGet<PendingPrioritization>(getDb(), 'SELECT * FROM pending_prioritizations WHERE id = ?', [rowId])
+    : undefined;
+  if (!row || row.user_id !== interaction.user.id) {
+    await interaction.reply({ content: 'This prioritization prompt is not for you or is outdated.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (row.selected_task) {
+    await interaction.reply({ content: `Already answered: **${row.selected_task}**.`, flags: MessageFlags.Ephemeral });
+    return;
+  }
+  let tasks: Array<{ id: string; name: string }> = [];
+  try {
+    tasks = JSON.parse(row.tasks_json);
+  } catch {
+    tasks = [];
+  }
+  const task = tasks[Number(interaction.values[0])];
+  if (!task) {
+    await interaction.reply({ content: 'That task is no longer available.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const completed = await completePrioritization(interaction.user.id, row, task.name);
+  await interaction.update({
+    content: completed
+      ? `✅ Top priority for ${row.target_date_key}: **${task.name}**. Next day prioritization habit completed.`
+      : `Selected **${task.name}** for ${row.target_date_key}, but the habit tracker or habit is disabled.`,
+    embeds: [],
+    components: [],
+  });
+}
+
+export async function handlePrioritizationButton(interaction: ButtonInteraction): Promise<void> {
+  const rowId = Number(interaction.customId.split(':')[1]);
+  const row = Number.isFinite(rowId)
+    ? await dbGet<PendingPrioritization>(getDb(), 'SELECT * FROM pending_prioritizations WHERE id = ?', [rowId])
+    : undefined;
+  if (!row || row.user_id !== interaction.user.id) {
+    await interaction.reply({ content: 'This prioritization prompt is not for you or is outdated.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (row.selected_task) {
+    await interaction.reply({ content: `Already answered: **${row.selected_task}**.`, flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const completed = await completePrioritization(interaction.user.id, row, 'No tasks');
+  await interaction.update({
+    content: completed
+      ? `✅ Confirmed no tasks for ${row.target_date_key}. Next day prioritization habit completed.`
+      : `Confirmed no tasks for ${row.target_date_key}, but the habit tracker or habit is disabled.`,
+    embeds: [],
+    components: [],
+  });
 }
 
 // ------------------------------------------------------------- environment runtime

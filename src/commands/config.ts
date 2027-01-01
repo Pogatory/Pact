@@ -241,12 +241,6 @@ export async function handleConfigModal(interaction: ModalSubmitInteraction): Pr
       }
     }
 
-    const focusInterfaceRaw = field('focus_interface').toLowerCase();
-    if (focusInterfaceRaw && focusInterfaceRaw !== 'dm' && focusInterfaceRaw !== 'channel') {
-      await interaction.reply({ content: '❌ Default focus interface must be `dm` or `channel`.', flags: MessageFlags.Ephemeral });
-      return;
-    }
-
     config.reminderDelayMinutes = Math.floor(delay);
     if (/^none$/i.test(adminRaw)) {
       delete config.adminUserId;
@@ -255,11 +249,10 @@ export async function handleConfigModal(interaction: ModalSubmitInteraction): Pr
       config.adminUserId = adminRaw;
       setErrorLoggerAdmin(adminRaw);
     }
-    if (guildId && (voice || log || focusInterfaceRaw)) {
+    if (guildId && (voice || log)) {
       if (!config.guilds[guildId]) config.guilds[guildId] = {};
       if (voice) config.guilds[guildId].voiceChannelId = voice;
       if (log) config.guilds[guildId].logChannelId = log;
-      if (focusInterfaceRaw) config.guilds[guildId].focusInterface = focusInterfaceRaw === 'dm' ? 'dm' : 'channel';
     }
     saveConfig(config);
 

@@ -71,7 +71,6 @@ export interface NotionCalendarConfig {
 export interface GuildConfig {
   voiceChannelId?: string;
   logChannelId?: string;
-  focusInterface?: 'dm' | 'channel';
   googleCalendar?: {
     [key: string]: CalendarConfig;
   };

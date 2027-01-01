@@ -375,6 +375,7 @@ export async function ensurePrebuiltHabit(params: {
   description: string;
   completionTimeMinutes?: number | null;
   config: Record<string, any>;
+  startDate?: string;
 }): Promise<number> {
   const db = getDb();
   const existing = await dbGet<HabitRow>(
@@ -383,24 +384,43 @@ export async function ensurePrebuiltHabit(params: {
     [params.userId, params.guildId, params.kind]
   );
   const configJson = JSON.stringify(params.config);
+  const timezone = await getUserTimeZone(params.userId, params.guildId);
+  const startDate = params.startDate ?? getDateKeyInTimeZone(new Date(), timezone);
   if (existing) {
-    await dbRun(
-      db,
-      `UPDATE habit_definitions
-       SET name = ?, description = ?, completion_time_minutes = ?, config = ?, active = 1, updated_at = datetime('now')
-       WHERE id = ?`,
-      [
-        params.name,
-        params.description,
-        params.completionTimeMinutes ?? existing.completion_time_minutes ?? null,
-        configJson,
-        existing.id,
-      ]
-    );
+    if (!Number(existing.active)) {
+      await dbRun(
+        db,
+        `UPDATE habit_definitions
+         SET name = ?, description = ?, completion_time_minutes = ?, config = ?, active = 1,
+             start_date = ?, last_streak_date = ?, updated_at = datetime('now')
+         WHERE id = ?`,
+        [
+          params.name,
+          params.description,
+          params.completionTimeMinutes ?? existing.completion_time_minutes ?? null,
+          configJson,
+          startDate,
+          addDaysToDateKey(startDate, -1),
+          existing.id,
+        ]
+      );
+    } else {
+      await dbRun(
+        db,
+        `UPDATE habit_definitions
+         SET name = ?, description = ?, completion_time_minutes = ?, config = ?, active = 1, updated_at = datetime('now')
+         WHERE id = ?`,
+        [
+          params.name,
+          params.description,
+          params.completionTimeMinutes ?? existing.completion_time_minutes ?? null,
+          configJson,
+          existing.id,
+        ]
+      );
+    }
     return existing.id;
   }
-  const timezone = await getUserTimeZone(params.userId, params.guildId);
-  const startDate = getDateKeyInTimeZone(new Date(), timezone);
   const result = await dbRun(
     db,
     `INSERT INTO habit_definitions

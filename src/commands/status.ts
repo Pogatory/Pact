@@ -163,7 +163,9 @@ async function buildAccountabilityPage(userId: string, guildId: string): Promise
               `Completion target: ${settings.completionThreshold}%`,
               `Start grace: ${settings.startGraceMinutes} min`,
               `Daily check: ${settings.dailyCheckTime} (${timezone})`,
-              `Alerts: not-started ${settings.notStartedEnabled ? 'on' : 'off'} • completion ${settings.completionRateEnabled ? 'on' : 'off'} • habits ${settings.habitMissedEnabled ? 'on' : 'off'}`,
+              `Not-started alerts: ${settings.notStartedEnabled ? 'on' : 'off'}`,
+              `Completion alerts: ${settings.completionRateEnabled ? 'on' : 'off'}`,
+              `Habit missed alerts: ${settings.habitMissedEnabled ? 'on' : 'off'}`,
             ].join('\n')
           : 'Not configured yet — use the Settings button.',
       },
@@ -235,6 +237,9 @@ export async function buildStatusPage(
         new ButtonBuilder().setCustomId('status_invite').setLabel('Invite Partner').setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId('status_remove_partner').setLabel('Remove Partner').setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId('status_acct_settings').setLabel('Settings').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('status_acct_alerts').setLabel('Alerts').setStyle(ButtonStyle.Primary)
+      ),
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId('status_lockdown_start').setLabel('Start Lockdown').setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId('status_lockdown_stop').setLabel('Stop Lockdown').setStyle(ButtonStyle.Secondary)
       )
@@ -289,12 +294,19 @@ export async function handleStatusPageButton(interaction: ButtonInteraction): Pr
       field('enabled', 'Enabled (true/false)', String(settings.enabled)),
       field('threshold', 'Completion threshold (0-100)', String(settings.completionThreshold)),
       field('grace', 'Start grace minutes', String(settings.startGraceMinutes)),
-      field('daily_check', 'Daily check time (HH:MM)', settings.dailyCheckTime),
-      field('alerts', 'Alerts (comma-separated)', [
-        settings.notStartedEnabled ? 'not_started' : '',
-        settings.completionRateEnabled ? 'completion_rate' : '',
-        settings.habitMissedEnabled ? 'habit_missed' : '',
-      ].filter(Boolean).join(','))
+      field('daily_check', 'Daily check time (HH:MM)', settings.dailyCheckTime)
+    );
+  } else if (interaction.customId === 'status_acct_alerts') {
+    const settings = await ensureAccountabilitySettings(userId, guildId);
+    modal.setCustomId('status_alerts_modal').setTitle('Accountability Alerts');
+    const field = (id: string, label: string, value: string) =>
+      new ActionRowBuilder<TextInputBuilder>().addComponents(
+        buildTextInput({ id, label, value, required: true, style: TextInputStyle.Short })
+      );
+    modal.addComponents(
+      field('not_started', 'Not-started alerts (true/false)', String(settings.notStartedEnabled)),
+      field('completion_rate', 'Completion alerts (true/false)', String(settings.completionRateEnabled)),
+      field('habit_missed', 'Habit missed alerts (true/false)', String(settings.habitMissedEnabled))
     );
   } else if (interaction.customId === 'status_lockdown_start') {
     modal.setCustomId('status_lockdown_modal').setTitle('Start Lockdown');
@@ -454,12 +466,33 @@ export async function handleStatusModal(interaction: ModalSubmitInteraction): Pr
     settings.completionThreshold = threshold;
     settings.startGraceMinutes = grace;
     settings.dailyCheckTime = dailyCheck;
-    const alerts = interaction.fields.getTextInputValue('alerts').toLowerCase();
-    settings.notStartedEnabled = alerts.includes('not_started');
-    settings.completionRateEnabled = alerts.includes('completion_rate');
-    settings.habitMissedEnabled = alerts.includes('habit_missed');
     await upsertAccountabilitySettings(settings);
     await replyAndRefresh('Accountability settings updated.');
+    return;
+  }
+
+  if (interaction.customId === 'status_alerts_modal') {
+    const settings = await ensureAccountabilitySettings(userId, guildId);
+    const parseFlag = (id: string): boolean | null => {
+      const value = interaction.fields.getTextInputValue(id).trim().toLowerCase();
+      if (value === 'true') return true;
+      if (value === 'false') return false;
+      return null;
+    };
+    const notStarted = parseFlag('not_started');
+    const completion = parseFlag('completion_rate');
+    const habitMissed = parseFlag('habit_missed');
+    if (notStarted === null || completion === null || habitMissed === null) {
+      await replyAndRefresh('Each alert toggle must be `true` or `false`.');
+      return;
+    }
+    settings.notStartedEnabled = notStarted;
+    settings.completionRateEnabled = completion;
+    settings.habitMissedEnabled = habitMissed;
+    await upsertAccountabilitySettings(settings);
+    await replyAndRefresh(
+      `Accountability alerts updated.\nNot-started: ${notStarted}\nCompletion: ${completion}\nHabit missed: ${habitMissed}`
+    );
     return;
   }
 

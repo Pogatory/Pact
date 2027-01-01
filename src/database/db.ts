@@ -310,6 +310,21 @@ function createTables(): void {
       )
     `);
 
+    // Pending next-day prioritization prompts (prebuilt habit)
+    db.run(`
+      CREATE TABLE IF NOT EXISTS pending_prioritizations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        prompt_date_key TEXT NOT NULL,
+        target_date_key TEXT NOT NULL,
+        tasks_json TEXT NOT NULL,
+        selected_task TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (user_id, target_date_key)
+      )
+    `);
+
     // Tracks weekly review prompts and next-day pings for missing plans
     db.run(`
       CREATE TABLE IF NOT EXISTS self_regulation_prompts (

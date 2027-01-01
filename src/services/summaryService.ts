@@ -1,5 +1,6 @@
 import { Client, EmbedBuilder, AttachmentBuilder } from 'discord.js';
 import { sendNotification } from './notificationService';
+import { sendNextDayPrioritizationPrompt } from './prebuiltHabitService';
 import { getDb } from '../database/db';
 import { dbAll, dbRun } from '../database/helpers';
 import { isLateForTaskGroup } from '../utils/lateDetection';
@@ -382,7 +383,10 @@ export async function sendDailySummary(
       { embeds: message.embeds, files: message.files },
       `<@${userSettings.user_id}>`
     );
-    if (sent) console.log(`📊 Sent daily summary to ${userSettings.user_id}`);
+    if (sent) {
+      console.log(`📊 Sent daily summary to ${userSettings.user_id}`);
+      await sendNextDayPrioritizationPrompt(client, userSettings, options.now ?? new Date());
+    }
     return sent;
   } catch (error) {
     console.error('Error sending daily summary:', error);

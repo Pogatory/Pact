@@ -38,7 +38,9 @@ import {
   envWindowMinutes,
   getEnvironmentHabit,
   getHeartCoherenceHabit,
+  getNextDayPrioritizationHabit,
   HEART_COHERENCE_KIND,
+  NEXT_DAY_PRIORITIZATION_KIND,
   setEnvironmentMode,
   setEnvironmentWindow,
   setPrebuiltHabitEnabled,
@@ -67,7 +69,7 @@ async function resolveChannelByName(
 ): Promise<string | null> {
   const guild = interaction.guild;
   if (!guild) return null;
-  const cleaned = input.trim().replace(/^#/, '').toLowerCase();
+  const cleaned = input.trim().replace(/^<#(\d+)>$/, '$1').replace(/^#/, '').toLowerCase();
   if (!cleaned) return null;
   if (/^\d+$/.test(cleaned)) {
     const byId = guild.channels.cache.get(cleaned) || (await guild.channels.fetch(cleaned).catch(() => null));
@@ -116,7 +118,7 @@ export async function buildSettingsPage(
   if (safePage === 0) {
     const breakReminderEnabled =
       settings?.break_reminder_enabled === undefined ? true : Boolean(Number(settings.break_reminder_enabled));
-    const routes = await getNotificationRoutes(userId, interaction.guildId ?? settings?.guild_id ?? null);
+    const routes = await getNotificationRoutes(userId);
     const routeSummary = NOTIFICATION_FEATURES.map(({ key, label }) => {
       const route = routes[key];
       return `${label}: ${route.mode === 'dm' ? 'DM' : route.channelId ? `<#${route.channelId}>` : 'not set'}`;
@@ -157,6 +159,7 @@ export async function buildSettingsPage(
     const flags = await getUserFeatureFlags(userId);
     const heart = await getHeartCoherenceHabit(userId, interaction.guildId ?? settings?.guild_id ?? '');
     const env = await getEnvironmentHabit(userId, interaction.guildId ?? settings?.guild_id ?? '');
+    const prioritization = await getNextDayPrioritizationHabit(userId, interaction.guildId ?? settings?.guild_id ?? '');
     const envConfig = env ? parseHabitConfig(env) : null;
     const prebuiltLines: string[] = [];
     if (flags.habitTrackingEnabled) {
@@ -170,6 +173,9 @@ export async function buildSettingsPage(
               `Examples: ${(envConfig?.examples ?? []).length} • Window: ${envWindowMinutes((envConfig as any) ?? { mode: 'daily', examples: [] })}m`
             : 'off — toggle it in the prebuilt habits dropdown'
         }`
+      );
+      prebuiltLines.push(
+        `**Next day prioritization**: ${prioritization ? 'on — asked alongside the daily summary' : 'off — toggle it in the prebuilt habits dropdown'}`
       );
     }
     embed = new EmbedBuilder()
@@ -232,13 +238,14 @@ export async function buildSettingsPage(
       const guildId = interaction.guildId ?? settings?.guild_id ?? '';
       const heart = await getHeartCoherenceHabit(userId, guildId);
       const env = await getEnvironmentHabit(userId, guildId);
+      const prioritization = await getNextDayPrioritizationHabit(userId, guildId);
       rows.push(
         new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
           new StringSelectMenuBuilder()
             .setCustomId('settings_prebuilt_select')
             .setPlaceholder('Select enabled prebuilt habits')
             .setMinValues(0)
-            .setMaxValues(2)
+            .setMaxValues(3)
             .addOptions(
               {
                 label: clip(`${heart ? '✅' : '⛔'} Heart coherence`, 100),
@@ -251,6 +258,12 @@ export async function buildSettingsPage(
                 description: clip('Photo check of your workspace before sessions', 100),
                 value: ENVIRONMENT_HABIT_KIND,
                 default: Boolean(env),
+              },
+              {
+                label: clip(`${prioritization ? '✅' : '⛔'} Next day prioritization`, 100),
+                description: clip('Pick tomorrow\'s most important task with the daily summary', 100),
+                value: NEXT_DAY_PRIORITIZATION_KIND,
+                default: Boolean(prioritization),
               }
             )
         )
@@ -363,7 +376,7 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
       textField('stdev_multiplier', 'Productivity stdev multiplier (default 1)', false, String(settings?.productivity_threshold_stdev_multiplier ?? 1))
     );
   } else if (interaction.customId === 'settings_edit_delivery') {
-    const routes = await getNotificationRoutes(userId, interaction.guildId ?? settings?.guild_id ?? null);
+    const routes = await getNotificationRoutes(userId);
     const current = (key: NotificationFeature) => {
       const route = routes[key];
       return route.mode === 'dm' ? 'dm' : route.channelId ?? '';
@@ -432,6 +445,7 @@ export async function handleSettingsSelectMenu(interaction: StringSelectMenuInte
     }
     await setPrebuiltHabitEnabled(userId, guildId, HEART_COHERENCE_KIND, selected.has(HEART_COHERENCE_KIND));
     await setPrebuiltHabitEnabled(userId, guildId, ENVIRONMENT_HABIT_KIND, selected.has(ENVIRONMENT_HABIT_KIND));
+    await setPrebuiltHabitEnabled(userId, guildId, NEXT_DAY_PRIORITIZATION_KIND, selected.has(NEXT_DAY_PRIORITIZATION_KIND));
     await interaction.update(await buildSettingsPage(interaction, userId, 1));
     return;
   }
