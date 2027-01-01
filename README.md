@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 4.4.1
+**Version:** 4.5.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -22,7 +22,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🎯 **Custom Habit Tracker**: Per-user feature flag (`habitTrackingEnabled`) habit list with deadlines, streaks, optional proof-image verification, deterministic 5-minute grace, editing, and completion/removal by ID or name (with `/habits complete` autocomplete)
 - 📈 **Weekly Productivity Reviews**: Once per week on a configurable weekday (Monday–Sunday, default Monday), delivered in the same place as the daily summary, includes weekly accountability alert counts, classifies productivity as improved / relatively unchanged / declined using configurable percentage or standard-deviation thresholds, with a graph for improvements
 - 📝 **Weekly STOP / START / CONTINUE**: Included directly in the weekly productivity review with a button + form; requires at least one item per section, pings the next day if missing, and feeds back into the next review
-- ⚙️ **Config Command**: `/config` combines bot configuration, server setup, and Google Calendar management for admins
+- ⚙️ **Config Command**: `/config` combines bot configuration, server setup, and admin Google Calendar management (users can connect their own calendar in `/settings`)
 - 🚩 **Feature Flags**: `/settings` page 2 lists and toggles **personal** features (habit tracker, voice reminders, justifications, weekly productivity reviews, self-regulation). Everything is **disabled by default**; each user opts in.
 - 🤝 **Accountability Partners**: Managed from `/settings` → Accountability (page 3) with mutual partner links approved in DMs; invite/remove accepts Discord usernames, display names, mentions, or IDs with ambiguity feedback, plus configurable completion-rate, not-started, and habit-missed alerts
 - 🔒 **Lockdown Mode**: Emergency productivity mode with stricter accountability thresholds for a set duration
@@ -44,6 +44,13 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🧱 **Reliability**: WAL-mode SQLite with extra indexes and clean shutdown checkpoints, scheduler overlap guards, timer restoration for open sessions/breaks after restarts, and component-limit validation for Discord modals
 
 > **Removed features:** The token/gacha system and daily `/habits submit` tracker were removed; the custom habit tracker is the active habit system. Their code is preserved in [`archive/`](archive/README.md) for future reuse.
+
+## What's New in 4.5.0
+
+- **Google Calendar button cleanup**: removed the duplicate Google Calendar setup button from `/config` page 1. The admin Google Calendar add/remove form stays on `/config` page 2 (Connections) for configuring other users.
+- **User calendar setup in `/settings`**: `/settings` page 1 now has a **Google Calendar** button/modal so users can connect/disconnect their own calendar label, with ownership checks to prevent overwriting another user's label. Page 1 also lists the user's connected calendars.
+- **Connections split**: `/config` → Connections shows everyone's Google Calendar and Notion connections; `/settings` manages the individual user's connections.
+- **Version bumped** to 4.5.0.
 
 ## What's New in 4.4.1
 
@@ -142,13 +149,13 @@ Pact uses button/form interfaces for consolidated commands and keeps only non-ov
   - Page 1: today's progress and lockdown status
   - Page 2: server information and permissions
 - `/config` - Admin interface:
-  - Page 1: overview + **Server & Reminders** (reminder delay, error-log admin, focus voice channel, session log channel, optional debug-summary recipient), **AI Chatbot** (enabled, models, history, follow-ups), **Google Calendar** (add/remove)
-  - Page 2: Connections — Google Calendar and Notion listings, plus the Google Calendar edit form and authorization link
+  - Page 1: overview + **Server & Reminders** (reminder delay, error-log admin, focus voice channel, session log channel, optional debug-summary recipient), **AI Chatbot** (enabled, models, history, follow-ups)
+  - Page 2: Connections — all users' Google Calendar and Notion listings, plus the admin Google Calendar add/remove form (for other users) and authorization link
 - `/settings` - Personal multipage interface (consolidated buttons — each opens one form editing several related settings):
-  - Page 1: overview + **Basics** (timezone and break reminder), **Summary & Productivity** (summary time, weekly review day, and productivity thresholds), **Delivery** (DM or channel/thread per notification feature, including daily summary DM/channel). Channel/thread fields accept names, `<#id>` mentions, or IDs.
+  - Page 1: overview + **Basics** (timezone and break reminder), **Summary & Productivity** (summary time, weekly review day, and productivity thresholds), **Delivery** (DM or channel/thread per notification feature, including daily summary DM/channel), **Google Calendar** (connect/disconnect your own calendar). Channel/thread fields accept names, `<#id>` mentions, or IDs.
   - Page 2: feature flags multi-select dropdown + prebuilt habit buttons when their flags are enabled (**Heart coherence**, **Environment**, **Add example photo**).
   - Page 3: **Accountability & Lockdown** — partners, pending invites, accountability settings/alerts, and start/stop lockdown buttons.
-  - Page 4: **Notion** (connect, or disconnect by leaving the database ID empty) and **Reality Calendar**.
+  - Page 4: **Integrations** — **Notion** (connect, or disconnect by leaving the database ID empty) and **Reality Calendar**.
 - `/habits` - Habit tracker interface with add/edit/complete/remove buttons and forms
 - `/notes` - Fleeting notes interface with add/edit/complete/delete/clear-completed buttons and forms
 
@@ -344,7 +351,7 @@ Ping the bot in any channel or thread. It reads recent channel history and image
 3. Create OAuth 2.0 credentials (Desktop app)
 4. Download credentials and save as `credentials.json` in the project root (or set `GOOGLE_CREDENTIALS_PATH`)
 5. Run `npm run setup:calendar` (or `npm run setup:calendar -- <code>`) and save `token.json` (or set `GOOGLE_TOKEN_PATH`). The token needs both `calendar.readonly` and `calendar.events` (the events scope is used by the reality calendar) — re-run setup after upgrading from 3.x
-6. In Discord: connect calendars from `/config` → Google Calendar
+6. In Discord: connect your calendar from `/settings` → **Google Calendar** (page 1), or admins can manage any user's calendar from `/config` → Connections → **Google Calendar** (page 2).
 
 **Reality calendar:** link a separate calendar in `/settings` → **Reality Calendar** by entering its calendar ID (blank unlinks). Linking activates it; it is independent of the task calendars and only receives finished focus sessions as events.
 
@@ -357,7 +364,7 @@ For each linked calendar the bot checks today's events every minute (user timezo
 3. Share your Notion database with the integration
 4. In Discord: connect your database from `/settings` → Notion
 
-The bot auto-detects the title and date properties (override with `date_property` / `title_property`), queries pages read-only, and uses them as the user's tracked tasks for session linking, `/session task`, `/progress`, daily summaries, accountability, heatmaps, and AI calendar tools. Use `/notion disconnect` to fall back to Google Calendar.
+The bot auto-detects the title and date properties (override with `date_property` / `title_property`), queries pages read-only, and uses them as the user's tracked tasks for session linking, `/session task`, `/progress`, daily summaries, accountability, heatmaps, and AI calendar tools. Disconnect the Notion database from `/settings` → Integrations to fall back to Google Calendar.
 
 ### Server Names & Threads
 

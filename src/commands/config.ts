@@ -63,7 +63,7 @@ async function buildConfigPage(
         },
         {
           name: 'Connections',
-          value: `Google calendars: ${Object.keys(guildConfig?.googleCalendar ?? {}).length} • Notion databases: ${Object.keys(guildConfig?.notionCalendar ?? {}).length}\nSee the Connections page for details.`,
+          value: `Google calendars: ${Object.keys(guildConfig?.googleCalendar ?? {}).length} • Notion databases: ${Object.keys(guildConfig?.notionCalendar ?? {}).length}\nEveryone's connections are listed on the Connections page; users can also connect their own calendar via \`/settings\`.`,
         }
       )
       .setFooter({ text: `Page 1 / ${PAGE_COUNT} • /config` });
@@ -81,7 +81,7 @@ async function buildConfigPage(
                 .map(([label, cal]) => `**${label}** — <@${cal.userId}>\nCalendar: \`${cal.calendarId}\``)
                 .join('\n\n')
                 .slice(0, 1024)
-            : 'No Google Calendars configured yet.',
+            : 'No Google Calendars configured yet. Admins can add one with the Google Calendar button below; users can connect their own in /settings.',
         },
         {
           name: 'Notion Databases',
@@ -116,8 +116,7 @@ async function buildConfigPage(
     rows.push(
       new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId('config_edit_server').setLabel('Server & Reminders').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('config_edit_ai').setLabel('AI Chatbot').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('config_edit_calendar').setLabel('Google Calendar').setStyle(ButtonStyle.Primary)
+        new ButtonBuilder().setCustomId('config_edit_ai').setLabel('AI Chatbot').setStyle(ButtonStyle.Primary)
       )
     );
   } else {
@@ -168,7 +167,7 @@ export async function handleConfigButton(interaction: ButtonInteraction): Promis
       textField('follow_up_messages', 'Follow-up messages (0-100)', false, String(config.ai?.followUpMessages ?? 10))
     );
   } else if (interaction.customId === 'config_edit_calendar') {
-    modal.setCustomId('config_calendar_modal').setTitle('Add or Remove Google Calendar');
+    modal.setCustomId('config_calendar_modal').setTitle('Admin: Add or Remove User Google Calendar');
     modal.addComponents(
       textField('action', 'Action: add or remove', true, 'add'),
       textField('label', 'Calendar label', true, 'default'),

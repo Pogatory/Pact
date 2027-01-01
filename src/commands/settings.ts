@@ -209,7 +209,8 @@ export async function buildSettingsPage(
 ): Promise<{ embeds: EmbedBuilder[]; components: Array<ActionRowBuilder<any>> }> {
   const safePage = ((page % PAGE_COUNT) + PAGE_COUNT) % PAGE_COUNT;
   const settings = await getUserSettings(userId);
-  const guildConfig = interaction.guildId ? loadConfig().guilds[interaction.guildId] : undefined;
+  const configGuildId = interaction.guildId ?? settings?.guild_id;
+  const guildConfig = configGuildId ? loadConfig().guilds[configGuildId] : undefined;
   const rows: Array<ActionRowBuilder<any>> = [];
   let embed: EmbedBuilder;
 
@@ -221,6 +222,7 @@ export async function buildSettingsPage(
       const route = routes[key];
       return `${label}: ${route.mode === 'dm' ? 'DM' : route.channelId ? `<#${route.channelId}>` : 'not set'}`;
     }).join('\n');
+    const myCalendars = Object.entries(guildConfig?.googleCalendar ?? {}).filter(([, cal]) => cal.userId === userId);
     embed = new EmbedBuilder()
       .setColor(0x5865f2)
       .setTitle('⚙️ Personal Settings')
@@ -230,6 +232,13 @@ export async function buildSettingsPage(
           name: 'Daily summary',
           value: settings?.daily_summary_time ? `${settings.daily_summary_time} (timezone above)` : 'not configured',
           inline: true,
+        },
+        {
+          name: 'Google Calendar',
+          value: myCalendars.length
+            ? myCalendars.map(([label, cal]) => `**${label}**: \`${cal.calendarId}\``).join('\n').slice(0, 1024)
+            : 'not connected — use the Google Calendar button below',
+          inline: false,
         },
         { name: 'Notification delivery', value: routeSummary.slice(0, 1024), inline: false },
         {
@@ -382,7 +391,8 @@ export async function buildSettingsPage(
       new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId('settings_edit_basics').setLabel('Basics').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('settings_edit_summary').setLabel('Summary & Productivity').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('settings_edit_delivery').setLabel('Delivery').setStyle(ButtonStyle.Primary)
+        new ButtonBuilder().setCustomId('settings_edit_delivery').setLabel('Delivery').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('settings_edit_gcal').setLabel('Google Calendar').setStyle(ButtonStyle.Primary)
       )
     );
   } else if (safePage === 1) {
@@ -520,6 +530,17 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
     modal.setCustomId('settings_reality_modal').setTitle('Reality Calendar');
     modal.addComponents(
       textField('calendar_id', 'Calendar ID (blank to unlink)', false, reality?.calendar_id ?? '')
+    );
+  } else if (interaction.customId === 'settings_edit_gcal') {
+    const targetGuildId = interaction.guildId ?? settings?.guild_id;
+    const ownCalendars = targetGuildId
+      ? Object.entries(loadConfig().guilds[targetGuildId]?.googleCalendar ?? {}).filter(([, cal]) => cal.userId === userId)
+      : [];
+    const primary = ownCalendars.find(([label]) => label === 'default') ?? ownCalendars[0];
+    modal.setCustomId('settings_gcal_modal').setTitle('Google Calendar');
+    modal.addComponents(
+      textField('label', 'Calendar label (blank = default)', false, primary?.[0] ?? 'default'),
+      textField('calendar_id', 'Google Calendar ID (blank disconnects)', false, primary?.[1].calendarId ?? '')
     );
   } else if (interaction.customId === 'settings_edit_heart') {
     const guildId = interaction.guildId ?? settings?.guild_id;
@@ -905,6 +926,41 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
     } catch (error: any) {
       await interaction.reply({ content: `❌ Could not connect Notion database: ${error.message}`, flags: MessageFlags.Ephemeral });
     }
+    return;
+  }
+
+  if (interaction.customId === 'settings_gcal_modal') {
+    const current = await getUserSettings(userId);
+    const targetGuildId = guildId ?? current?.guild_id;
+    if (!targetGuildId) {
+      await interaction.reply({ content: '❌ Google Calendar setup requires a server or existing settings.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const label = field('label') || 'default';
+    const calendarId = field('calendar_id');
+    const cfg = loadConfig();
+    if (!cfg.guilds[targetGuildId]) cfg.guilds[targetGuildId] = {};
+    const calendars = cfg.guilds[targetGuildId].googleCalendar ?? {};
+    const existing = calendars[label];
+    if (!calendarId) {
+      if (!existing || existing.userId !== userId) {
+        await interaction.reply({ content: `❌ You have no Google Calendar "${label}" connected.`, flags: MessageFlags.Ephemeral });
+        return;
+      }
+      delete calendars[label];
+      if (Object.keys(calendars).length === 0) delete cfg.guilds[targetGuildId].googleCalendar;
+      saveConfig(cfg);
+      await interaction.reply({ content: `✅ Disconnected your Google Calendar "${label}".`, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (existing && existing.userId !== userId) {
+      await interaction.reply({ content: `❌ Calendar label "${label}" is already used by another user. Choose a different label.`, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (!cfg.guilds[targetGuildId].googleCalendar) cfg.guilds[targetGuildId].googleCalendar = {};
+    cfg.guilds[targetGuildId].googleCalendar![label] = { calendarId, userId };
+    saveConfig(cfg);
+    await interaction.reply({ content: `✅ Connected your Google Calendar "${label}": \`${calendarId}\`.`, flags: MessageFlags.Ephemeral });
     return;
   }
 
