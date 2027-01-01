@@ -56,6 +56,8 @@ function createTables(): void {
         start_time DATETIME NOT NULL,
         end_time DATETIME,
         returned_on_time BOOLEAN DEFAULT 1,
+        reason TEXT,
+        reason_pending INTEGER DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     `);
@@ -224,6 +226,8 @@ function createTables(): void {
         start_date TEXT NOT NULL,
         last_streak_date TEXT,
         active BOOLEAN DEFAULT 1,
+        kind TEXT DEFAULT 'custom',
+        config TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
@@ -258,6 +262,29 @@ function createTables(): void {
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (user_id, guild_id, week_start)
+      )
+    `);
+
+    // Per-user notification routing (DM vs channel/thread) per notification feature
+    db.run(`
+      CREATE TABLE IF NOT EXISTS notification_routes (
+        user_id TEXT NOT NULL,
+        feature TEXT NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'dm',
+        channel_id TEXT,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, feature)
+      )
+    `);
+
+    // Separately linked reality calendar (focus session events are written here)
+    db.run(`
+      CREATE TABLE IF NOT EXISTS reality_calendars (
+        user_id TEXT PRIMARY KEY,
+        guild_id TEXT,
+        calendar_id TEXT,
+        enabled BOOLEAN DEFAULT 0,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     `);
 
@@ -325,6 +352,40 @@ function createTables(): void {
             db.run(`ALTER TABLE user_settings ADD COLUMN ${column} ${definition}`, (err) => {
               if (err) console.error(`Error adding ${column} column:`, err);
               else console.log(`Added ${column} column to user_settings`);
+            });
+          }
+        }
+      }
+    });
+
+    db.all("PRAGMA table_info(habit_definitions)", [], (err, columns: any[]) => {
+      if (!err && columns) {
+        const addColumns: Array<[string, string]> = [
+          ['kind', "TEXT DEFAULT 'custom'"],
+          ['config', 'TEXT'],
+        ];
+        for (const [column, definition] of addColumns) {
+          if (!columns.some(col => col.name === column)) {
+            db.run(`ALTER TABLE habit_definitions ADD COLUMN ${column} ${definition}`, (err) => {
+              if (err) console.error(`Error adding habit_definitions.${column} column:`, err);
+              else console.log(`Added ${column} column to habit_definitions`);
+            });
+          }
+        }
+      }
+    });
+
+    db.all("PRAGMA table_info(breaks)", [], (err, columns: any[]) => {
+      if (!err && columns) {
+        const addColumns: Array<[string, string]> = [
+          ['reason', 'TEXT'],
+          ['reason_pending', 'INTEGER DEFAULT 0'],
+        ];
+        for (const [column, definition] of addColumns) {
+          if (!columns.some(col => col.name === column)) {
+            db.run(`ALTER TABLE breaks ADD COLUMN ${column} ${definition}`, (err) => {
+              if (err) console.error(`Error adding breaks.${column} column:`, err);
+              else console.log(`Added ${column} column to breaks`);
             });
           }
         }

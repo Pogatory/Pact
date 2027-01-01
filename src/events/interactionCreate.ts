@@ -110,7 +110,7 @@ export async function execute(interaction: Interaction): Promise<void> {
 
 async function handleSessionButton(interaction: ButtonInteraction): Promise<void> {
   try {
-    if (!interaction.guildId) return;
+    const guildId = interaction.guildId ?? 'dm';
 
     // Defer reply immediately to prevent timeout (Discord requires response within 3 seconds)
     await interaction.deferReply();
@@ -136,12 +136,12 @@ async function handleSessionButton(interaction: ButtonInteraction): Promise<void
       return;
     }
 
-    cancelSessionTimeout(interaction.guildId, interaction.user.id);
+    cancelSessionTimeout(guildId, interaction.user.id);
 
     if (action === 'finish') {
       await completeSession(
         interaction.client,
-        interaction.guildId,
+        guildId,
         interaction.user.id,
         getInteractionDisplayName(interaction),
         'finished'
@@ -152,7 +152,7 @@ async function handleSessionButton(interaction: ButtonInteraction): Promise<void
     } else if (action === 'stop') {
       await completeSession(
         interaction.client,
-        interaction.guildId,
+        guildId,
         interaction.user.id,
         getInteractionDisplayName(interaction),
         'stopped'
@@ -227,7 +227,7 @@ async function handleCustomBreakModal(interaction: any): Promise<void> {
       return;
     }
 
-    if (!interaction.guildId) {
+    if (!interaction.guildId && interaction.guild) {
       await interaction.reply({ content: '❌ This can only be used in a server.', flags: MessageFlags.Ephemeral });
       return;
     }
@@ -258,7 +258,7 @@ async function handleCustomBreakModal(interaction: any): Promise<void> {
 
     const breakEndTime = await startBreak(
       interaction.client,
-      interaction.guildId,
+      interaction.guildId ?? 'dm',
       userId,
       userName,
       focusDuration,
@@ -319,7 +319,7 @@ async function handleTaskSelection(interaction: any): Promise<void> {
 
     if (!taskId || !Number.isFinite(startMs)) {
       await interaction.update({
-        content: '❌ This task list is outdated. Please run `/session task` again.',
+        content: '❌ This task list is outdated. Please run `/link` again.',
         components: [],
       });
       return;

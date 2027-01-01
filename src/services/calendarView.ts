@@ -235,7 +235,7 @@ async function handleList(interaction: ChatInputCommandInteraction): Promise<voi
   const guildConfig = config.guilds[interaction.guildId];
   if (!guildConfig?.googleCalendar || Object.keys(guildConfig.googleCalendar).length === 0) {
     await interaction.reply({
-      content: '📅 No calendars configured for this server yet.\n\nUse `/calendar add` to link a calendar.',
+      content: '📅 No calendars configured for this server yet.\n\nUse `/config` to link a calendar.',
       flags: MessageFlags.Ephemeral,
     });
     return;

@@ -14,6 +14,7 @@ import { logBreakStart } from '../database/queries';
 import { cancelSessionTimeout, scheduleBreakEnd, updateBreakStatus } from './sessionService';
 import { getInteractionDisplayName } from '../utils/userNames';
 import { buildTextInput } from '../utils/discordComponents';
+import { promptBreakReason } from './breakReasonService';
 
 /**
  * Shared break-start flow used by both the select menu and the custom modal.
@@ -36,6 +37,7 @@ export async function startBreak(
 
   await updateBreakStatus(client, guildId, userId, breakDuration, breakEndTime);
   scheduleBreakEnd(client, guildId, userId, userName, breakDuration);
+  await promptBreakReason(client, guildId, userId);
 
   return breakEndTime;
 }
@@ -88,11 +90,7 @@ export async function handleBreakSelection(interaction: StringSelectMenuInteract
 
     const userId = interaction.user.id;
     const userName = getInteractionDisplayName(interaction);
-    const guildId = interaction.guildId;
-    if (!guildId) {
-      await interaction.reply({ content: '❌ This can only be used in a server.', flags: MessageFlags.Ephemeral });
-      return;
-    }
+    const guildId = interaction.guildId ?? 'dm';
 
     const db = getDb();
     const session = await dbGet<any>(

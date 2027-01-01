@@ -225,7 +225,7 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
             .setDescription(
               `${mention} recent productivity declined compared with the previous week ` +
                 `(threshold: ${threshold.description}).\n` +
-                'Suggested action: start a lockdown with `/lockdown start duration:2h` and refocus on the next scheduled task.'
+                'Suggested action: start a lockdown from `/status` (Start Lockdown) and refocus on the next scheduled task.'
             )
             .addFields(fields)
             .setTimestamp();
@@ -251,7 +251,7 @@ async function checkAndSendProductivityReviews(client: Client): Promise<void> {
             `Avg session: ${round1(prev7AvgSession)} -> ${round1(last7AvgSession)} min\n` +
             `Sessions: ${prev7Sessions} -> ${last7Sessions}\n` +
             `Active days: ${prev7ActiveDays} -> ${last7ActiveDays}\n` +
-            `Suggested action: start a lockdown with \`/lockdown start duration:2h\` and refocus on the next scheduled task.`;
+            `Suggested action: start a lockdown from \`/status\` (Start Lockdown) and refocus on the next scheduled task.`;
           for (const partner of Array.from(new Set(partners.map(p => p.partner_user_id)))) {
             await sendDirectMessage(client, partner, partnerContent);
           }

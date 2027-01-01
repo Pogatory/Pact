@@ -24,6 +24,8 @@ import {
   getTimeZoneParts,
   getUserTimeZone,
 } from '../utils/timezone';
+import { sendNotification, type NotificationFeature } from './notificationService';
+import { createRealityCalendarEvent } from './realityCalendarService';
 
 type CompletionType = 'finished' | 'stopped' | 'break' | 'timeout';
 
@@ -258,7 +260,8 @@ async function scheduleBreakReminder(
           client,
           guildId,
           userId,
-          `☕ <@${userId}> You've been focusing for an hour! Consider taking a break to maintain your productivity. 🌟`
+          `☕ <@${userId}> You've been focusing for an hour! Consider taking a break to maintain your productivity. 🌟`,
+          'break_reminder'
         );
 
         breakReminders.delete(userId);
@@ -282,50 +285,21 @@ async function sendSessionPayload(
   client: Client,
   guildId: string,
   userId: string,
-  payload: SessionPayload
+  payload: SessionPayload,
+  feature: NotificationFeature = 'session'
 ): Promise<boolean> {
-  try {
-    const userSettings = await dbGet<any>(
-      getDb(),
-      'SELECT personal_channel_id, daily_summary_channel_id, dm_summary_enabled FROM user_settings WHERE user_id = ?',
-      [userId]
-    );
-    if (Number(userSettings?.dm_summary_enabled)) {
-      try {
-        const user = await client.users.fetch(userId);
-        await user.send(payload as any);
-        return true;
-      } catch (dmError) {
-        console.warn(`Failed to DM session reminder to ${userId}:`, dmError);
-      }
-    }
-    const channelId = userSettings?.personal_channel_id || userSettings?.daily_summary_channel_id;
-    if (channelId) {
-      const channel = await getTextChannel(client, guildId, channelId);
-      if (channel) {
-        await channel.send(payload as any);
-        return true;
-      }
-    }
-    const logChannelId = loadConfig().guilds[guildId]?.logChannelId;
-    if (!logChannelId) return false;
-    const logChannel = await getTextChannel(client, guildId, logChannelId);
-    if (!logChannel) return false;
-    await logChannel.send(payload as any);
-    return true;
-  } catch (error) {
-    console.error('Error sending session reminder:', error);
-    return false;
-  }
+  const { sent } = await sendNotification(client, guildId, userId, feature, payload as any);
+  return sent;
 }
 
 async function sendSessionReminder(
   client: Client,
   guildId: string,
   userId: string,
-  message: string
+  message: string,
+  feature: NotificationFeature = 'session'
 ): Promise<boolean> {
-  return sendSessionPayload(client, guildId, userId, message);
+  return sendSessionPayload(client, guildId, userId, message, feature);
 }
 
 /**
@@ -693,6 +667,9 @@ export async function completeSession(
 
     if (completionType === 'finished' && !discardNote) {
       await checkAllTasksCompleted(client, guildId, userId);
+      await createRealityCalendarEvent(guildId, userId, session, now, duration).catch(error => {
+        console.error('Error creating reality calendar event:', error);
+      });
     }
 
     return {
@@ -852,9 +829,9 @@ export function scheduleSessionTimeout(
 
       await logChannel.send(
         `⚠️ <@${userId}> You left the focus session. Please mark your session status within 5 minutes:\n` +
-        `• Use \`/session finish\` if you completed your task\n` +
-        `• Use \`/session stop\` if the task is unfinished\n` +
-        `• Use \`/session break\` if you're taking a break`
+        `• Use \`/finish\` if you completed your task\n` +
+        `• Use the ☕ **Break** button on your session log message if you're taking a break\n` +
+        `• Use the ⏹️ **Stop (Unfinished)** button on your session log message if the task is unfinished`
       );
 
       const storedTimeouts = sessionTimeouts.get(timeoutKey);
@@ -1014,12 +991,17 @@ export function scheduleBreakEnd(
   // Ping when break ends
   timers.reminder = setTimeout(async () => {
     try {
+      if (guildId === 'dm') {
+        await sendSessionReminder(client, guildId, userId, `⏰ <@${userId}> Your break time is up!`, 'break_reminder');
+        await logBreakEnd(userId, true).catch(() => undefined);
+        breakTimeouts.delete(breakKey);
+        return;
+      }
       const guildConfig = loadConfig().guilds[guildId];
       if (!guildConfig?.logChannelId) return;
 
       const guild = client.guilds.cache.get(guildId);
       if (!guild) return;
-
       let member = guild.members.cache.get(userId);
       if (!member) {
         try {
@@ -1031,7 +1013,7 @@ export function scheduleBreakEnd(
       const voiceChannel = member?.voice.channel;
 
       if (!voiceChannel || voiceChannel.id !== guildConfig.voiceChannelId) {
-        await sendSessionReminder(client, guildId, userId, `⏰ <@${userId}> Your break time is up! Please return to the focus channel.`);
+        await sendSessionReminder(client, guildId, userId, `⏰ <@${userId}> Your break time is up! Please return to the focus channel.`, 'break_reminder');
       } else {
         await setBreakStatusField(client, guildId, userId, 'Not on break');
         // User stayed in (or returned to) the channel: close the open break row
@@ -1045,6 +1027,12 @@ export function scheduleBreakEnd(
   // Timeout 5 minutes after break ends
   timers.timeout = setTimeout(async () => {
     try {
+      if (guildId === 'dm') {
+        await logBreakEnd(userId, false).catch(() => undefined);
+        await completeSession(client, guildId, userId, userName, 'timeout');
+        breakTimeouts.delete(breakKey);
+        return;
+      }
       const guildConfig = loadConfig().guilds[guildId];
       if (!guildConfig?.logChannelId) return;
 

@@ -295,7 +295,7 @@ export async function handleTask(
 
   if (events.length === 0) {
     await interaction.reply({
-      content: '📅 No tasks found for today. Connect Google Calendar with `/calendar add` or Notion with `/notion connect`.',
+      content: '📅 No tasks found for today. Ask an admin to connect calendars with `/config`, or connect Notion in `/settings`.',
       flags: MessageFlags.Ephemeral,
     });
     return;

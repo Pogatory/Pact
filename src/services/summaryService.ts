@@ -352,41 +352,18 @@ export async function sendToSummaryPlace(
   payload: SummaryPlacePayload,
   channelContent?: string
 ): Promise<boolean> {
-  const summaryChannelId = userSettings.daily_summary_channel_id || userSettings.personal_channel_id;
-  const dmEnabled = Boolean(
-    Number(userSettings.dm_summary_enabled) || userSettings.dm_summary_enabled === true
+  const { sendNotification } = require('./notificationService');
+  const { sent } = await sendNotification(
+    client,
+    userSettings.guild_id,
+    userSettings.user_id,
+    'daily_summary',
+    {
+      ...(channelContent ? { content: channelContent } : {}),
+      ...payload,
+    }
   );
-
-  if (dmEnabled) {
-    try {
-      const user = await client.users.fetch(userSettings.user_id);
-      await user.send(payload);
-      return true;
-    } catch (dmError) {
-      console.error(`Failed to DM ${userSettings.user_id}:`, dmError);
-      if (!summaryChannelId) return false;
-    }
-  }
-
-  if (!summaryChannelId) return false;
-  const guild = client.guilds.cache.get(userSettings.guild_id);
-  if (!guild) return false;
-
-  let channel = guild.channels.cache.get(summaryChannelId);
-  if (!channel) {
-    try {
-      channel = (await guild.channels.fetch(summaryChannelId)) ?? undefined;
-    } catch {
-      channel = undefined;
-    }
-  }
-  if (!channel || !channel.isTextBased() || !('send' in channel)) return false;
-
-  await (channel as TextChannel).send({
-    ...(channelContent ? { content: channelContent } : {}),
-    ...payload,
-  });
-  return true;
+  return sent;
 }
 
 /**

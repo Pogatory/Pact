@@ -5,6 +5,7 @@ const SECTIONS: Array<{ name: string; value: string }> = [
     name: 'Focus sessions',
     value: [
       '`/finish [image]` — complete active session',
+      '`/focus start|break|finish|stop` — run a focus session, including from DMs (enable DM focus sessions in `/settings`)',
       '`/upload image` — add/replace screenshot for last completed session',
       '`/link` — link active session to a calendar/Notion task',
       '`/justify reason` — explain recent calendar task changes',
@@ -17,6 +18,7 @@ const SECTIONS: Array<{ name: string; value: string }> = [
       '`/config` — admin multipage configuration with edit buttons/forms',
       '`/settings` — personal settings, feature flags, and Notion connections with edit buttons/forms',
       '`/habits` — habit tracker interface with add/edit/complete/remove forms',
+      '`/prebuilt` — configure prebuilt habits (heart coherence, environment optimization)',
       '`/notes` — notes interface with add/edit/complete/delete buttons',
     ].join('\n'),
   },

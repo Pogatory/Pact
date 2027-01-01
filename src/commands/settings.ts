@@ -20,6 +20,14 @@ import { buildTextInput } from '../utils/discordComponents';
 import { FEATURE_FLAGS, getUserFeatureFlags, setFeatureEnabled, type FeatureFlagName } from '../utils/featureFlags';
 import { loadConfig, saveConfig } from '../utils/config';
 import { isValidTimeZone, normalizeHHMM } from '../utils/timezone';
+import {
+  NOTIFICATION_FEATURES,
+  getNotificationRoutes,
+  parseRouteInput,
+  setNotificationRoute,
+  type NotificationFeature,
+} from '../services/notificationService';import { getRealityCalendar, setRealityCalendar } from '../services/realityCalendarService';
+import { syncPrebuiltHabitFlag } from '../services/prebuiltHabitService';
 
 const PAGE_COUNT = 3;
 
@@ -74,6 +82,12 @@ export async function buildSettingsPage(
     const breakReminderEnabled = settings?.break_reminder_enabled === undefined
       ? true
       : Boolean(Number(settings.break_reminder_enabled));
+    const routes = await getNotificationRoutes(userId);
+    const reality = await getRealityCalendar(userId);
+    const routeSummary = NOTIFICATION_FEATURES.map(({ key, label }) => {
+      const route = routes[key];
+      return `${label}: ${route.mode === 'dm' ? 'DM' : route.channelId ? `<#${route.channelId}>` : 'not set'}`;
+    }).join('\n');
     embed = new EmbedBuilder()
       .setColor(0x5865f2)
       .setTitle('⚙️ Personal Settings')
@@ -99,6 +113,14 @@ export async function buildSettingsPage(
         {
           name: 'Break reminder',
           value: `${breakReminderEnabled ? 'On' : 'Off'} — 1-hour focus reminder, reset by breaks`,
+          inline: false,
+        },
+        { name: 'Notification delivery', value: routeSummary.slice(0, 1024), inline: false },
+        {
+          name: 'Reality calendar',
+          value: reality?.calendar_id
+            ? `${Number(reality.enabled) ? 'On' : 'Off'} — \`${reality.calendar_id}\``
+            : 'not linked',
           inline: false,
         }
       )
@@ -153,20 +175,25 @@ export async function buildSettingsPage(
         new ButtonBuilder()
           .setCustomId('settings_toggle_break_reminder')
           .setLabel(`Break Reminder: ${breakReminderEnabled ? 'On' : 'Off'}`)
-          .setStyle(breakReminderEnabled ? ButtonStyle.Success : ButtonStyle.Secondary)
+          .setStyle(breakReminderEnabled ? ButtonStyle.Success : ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('settings_edit_routes').setLabel('Notification Delivery').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('settings_edit_reality').setLabel('Reality Calendar').setStyle(ButtonStyle.Primary)
       )
     );
   } else if (safePage === 1) {
-    rows.push(
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        ...FEATURE_FLAGS.slice(0, 5).map(flag =>
-          new ButtonBuilder()
-            .setCustomId(`settings_toggle_flag:${flag.name}`)
-            .setLabel(flag.label.slice(0, 80))
-            .setStyle(ButtonStyle.Secondary)
+    const flags = await getUserFeatureFlags(userId);
+    for (let i = 0; i < FEATURE_FLAGS.length; i += 5) {
+      rows.push(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          ...FEATURE_FLAGS.slice(i, i + 5).map(flag =>
+            new ButtonBuilder()
+              .setCustomId(`settings_toggle_flag:${flag.name}`)
+              .setLabel(`${flags[flag.name] ? '✅' : '⛔'} ${flag.label}`.slice(0, 80))
+              .setStyle(flags[flag.name] ? ButtonStyle.Success : ButtonStyle.Secondary)
+          )
         )
       )
-    );
+    }
   } else {
     rows.push(
       new ActionRowBuilder<ButtonBuilder>().addComponents(
@@ -188,7 +215,13 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
   if (interaction.customId.startsWith('settings_toggle_flag:')) {
     const feature = interaction.customId.split(':')[1] as FeatureFlagName;
     const flags = await getUserFeatureFlags(userId);
-    await setFeatureEnabled(userId, feature, !flags[feature]);
+    const next = !flags[feature];
+    await setFeatureEnabled(userId, feature, next);
+    const settings = await getUserSettings(userId);
+    const guildId = interaction.guildId ?? settings?.guild_id ?? 'dm';
+    if (guildId !== 'dm') {
+      await syncPrebuiltHabitFlag(userId, guildId, feature, next);
+    }
     await interaction.update(await buildSettingsPage(interaction, userId, 1));
     return;
   }
@@ -252,6 +285,26 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
   } else if (interaction.customId === 'settings_notion_disconnect') {
     modal.setCustomId('settings_notion_disconnect_modal').setTitle('Disconnect Notion Database');
     modal.addComponents(textField('label', 'Label to disconnect', false, 'default'));
+  } else if (interaction.customId === 'settings_edit_routes') {
+    const routes = await getNotificationRoutes(userId);
+    const current = (key: NotificationFeature) => {
+      const route = routes[key];
+      return route.mode === 'dm' ? 'dm' : route.channelId ?? '';
+    };
+    modal.setCustomId('settings_routes_modal').setTitle('Notification Delivery');
+    modal.addComponents(
+      textField('daily_summary', 'Daily summary: dm or channel/thread', false, current('daily_summary')),
+      textField('break_reminder', 'Break reminders: dm or channel/thread', false, current('break_reminder')),
+      textField('session', 'Session notices: dm or channel/thread', false, current('session')),
+      textField('calendar', 'Calendar notices: dm or channel/thread', false, current('calendar'))
+    );
+  } else if (interaction.customId === 'settings_edit_reality') {
+    const reality = await getRealityCalendar(userId);
+    modal.setCustomId('settings_reality_modal').setTitle('Reality Calendar');
+    modal.addComponents(
+      textField('calendar_id', 'Calendar ID (blank to unlink)', false, reality?.calendar_id ?? ''),
+      textField('enabled', 'Enabled (true/false)', false, reality?.calendar_id ? String(Boolean(Number(reality.enabled))) : 'true')
+    );
   } else {
     await interaction.reply({ content: 'Unknown settings action.', flags: MessageFlags.Ephemeral });
     return;
@@ -343,6 +396,47 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
       [userId, guildId, time, dm, tzRaw || current?.timezone || null]
     );
     await interaction.reply({ content: `✅ Daily summary set to ${time} (DM: ${dm ? 'yes' : 'no'}).`, flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (interaction.customId === 'settings_routes_modal') {
+    const updates: string[] = [];
+    for (const { key, label } of NOTIFICATION_FEATURES) {
+      const parsed = parseRouteInput(field(key));
+      if (!parsed) continue;
+      if (parsed.mode === 'dm') {
+        await setNotificationRoute(userId, key, 'dm', null);
+        updates.push(`${label}: DM`);
+        continue;
+      }
+      const channelId = await resolveChannelByName(interaction, parsed.channel!);
+      if (!channelId) {
+        await interaction.reply({ content: `❌ Channel or thread for ${label} not found: ${parsed.channel}`, flags: MessageFlags.Ephemeral });
+        return;
+      }
+      await setNotificationRoute(userId, key, 'channel', channelId);
+      updates.push(`${label}: <#${channelId}>`);
+    }
+    await interaction.reply({
+      content: updates.length ? `✅ Notification delivery updated:\n${updates.join('\n')}` : 'No routes changed.',
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+  if (interaction.customId === 'settings_reality_modal') {
+    const calendarId = field('calendar_id');
+    const enabledRaw = field('enabled').toLowerCase();
+    if (enabledRaw && enabledRaw !== 'true' && enabledRaw !== 'false') {
+      await interaction.reply({ content: '❌ Enabled must be `true` or `false`.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const enabled = enabledRaw ? enabledRaw === 'true' : true;
+    await setRealityCalendar(userId, interaction.guildId ?? 'dm', calendarId || null, enabled && Boolean(calendarId));
+    await interaction.reply({
+      content: calendarId
+        ? `✅ Reality calendar set to \`${calendarId}\` (${enabled ? 'on' : 'off'}). Finished focus sessions will be written there.`
+        : '✅ Reality calendar unlinked.',
+      flags: MessageFlags.Ephemeral,
+    });
     return;
   }
   if (interaction.customId === 'settings_productivity_modal') {

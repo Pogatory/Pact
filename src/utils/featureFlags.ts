@@ -6,7 +6,12 @@ export type FeatureFlagName =
   | 'calendarJustificationsEnabled'
   | 'productivityReviewEnabled'
   | 'selfRegulationEnabled'
-  | 'habitTrackingEnabled';
+  | 'habitTrackingEnabled'
+  | 'dmFocusEnabled'
+  | 'breakReasonsEnabled'
+  | 'realityCalendarEnabled'
+  | 'heartCoherenceEnabled'
+  | 'environmentHabitEnabled';
 
 export type FeatureFlagState = Record<FeatureFlagName, boolean>;
 
@@ -44,6 +49,36 @@ export const FEATURE_FLAGS: Array<{
     name: 'habitTrackingEnabled',
     label: 'Habit tracker',
     description: 'Custom habits with deadlines, streaks, and optional proof.',
+    defaultValue: false,
+  },
+  {
+    name: 'dmFocusEnabled',
+    label: 'DM focus sessions',
+    description: 'Run focus sessions from DMs with /focus (start, break, finish, stop).',
+    defaultValue: false,
+  },
+  {
+    name: 'breakReasonsEnabled',
+    label: 'Break reasons',
+    description: 'Ask for a reason when you start a break and record your reply.',
+    defaultValue: false,
+  },
+  {
+    name: 'realityCalendarEnabled',
+    label: 'Reality calendar',
+    description: 'Write finished focus sessions to your separately linked reality calendar.',
+    defaultValue: false,
+  },
+  {
+    name: 'heartCoherenceEnabled',
+    label: 'Heart coherence habit',
+    description: 'Prebuilt habit: join a voice channel at a set time and play a heart coherence mp3.',
+    defaultValue: false,
+  },
+  {
+    name: 'environmentHabitEnabled',
+    label: 'Environment optimization habit',
+    description: 'Prebuilt habit: submit an environment photo before sessions and let AI judge it.',
     defaultValue: false,
   },
 ];

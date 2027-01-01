@@ -142,7 +142,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
       const entries = Object.entries(connections);
       if (entries.length === 0) {
         await interaction.reply({
-          content: 'No Notion databases connected yet. Use `/notion connect`.',
+          content: 'No Notion databases connected yet. Use `/settings` to connect a Notion database.',
           flags: MessageFlags.Ephemeral,
         });
         return;

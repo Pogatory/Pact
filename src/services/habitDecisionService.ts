@@ -67,3 +67,72 @@ export async function evaluateCustomHabitCompletion({
   const proofValid = getNoulBoolean(answers, 'proof_valid');
   return { proofValid, decisionUsed: proofValid !== null };
 }
+
+export interface EnvironmentDecisionResult {
+  optimized: boolean | null;
+  decisionUsed: boolean;
+  imageError?: boolean;
+}
+
+/**
+ * Compare a submitted workspace photo against the user's example photo(s)
+ * and their free-text instructions for what an optimized environment looks like.
+ */
+export async function evaluateEnvironmentPhoto({
+  examples,
+  submittedAttachment,
+}: {
+  examples: Array<{ url: string; instructions?: string }>;
+  submittedAttachment: Attachment;
+}): Promise<EnvironmentDecisionResult> {
+  const config = getDecisionConfig();
+  if (!config) return { optimized: null, decisionUsed: false };
+
+  const submittedUrl = await downloadAttachmentImage(submittedAttachment);
+  if (!submittedUrl) return { optimized: null, decisionUsed: false, imageError: true };
+
+  const exampleImages: string[] = [];
+  for (const example of examples.slice(0, 4)) {
+    const dataUrl = await downloadAttachmentImage({ url: example.url, contentType: null, name: example.url } as any);
+    if (dataUrl) exampleImages.push(dataUrl);
+  }
+
+  const instructions = examples
+    .map((ex, i) => ex.instructions ? `Example ${i + 1}: ${ex.instructions}` : null)
+    .filter(Boolean)
+    .join('\n');
+
+  const state: any[] = [
+    {
+      type: 'text',
+      text:
+        'The following example images show the user\'s cleaned and optimized working environment.' +
+        (instructions ? `\nUser instructions for what to look for:\n${instructions}` : ''),
+    },
+    ...exampleImages.map(url => ({ type: 'image_url', image_url: { url } })),
+    { type: 'text', text: 'The next image is the environment the user submitted before their focus session.' },
+    { type: 'image_url', image_url: { url: submittedUrl } },
+  ];
+
+  const answers = await askDecisions({
+    apiKey: config.apiKey,
+    model: config.model,
+    fallbackModel: config.fallbackModel,
+    state,
+    questions: {
+      environment_optimized: {
+        type: 'noul',
+        instructions:
+          'The submitted image shows an optimized working environment consistent with the example image(s) and the user instructions.',
+        criteria: {
+          true: 'The environment matches the examples and instructions (e.g. clean, items in place, requested items present, distractions absent).',
+          false: 'The environment does not match the examples or violates the user instructions (e.g. clutter, phone visible, missing requested items).',
+        },
+      },
+    },
+  });
+
+  if (!answers) return { optimized: null, decisionUsed: false };
+  const optimized = getNoulBoolean(answers, 'environment_optimized');
+  return { optimized, decisionUsed: optimized !== null };
+}

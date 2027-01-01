@@ -70,6 +70,7 @@ export async function buildHabitsPanel(userId: string, guildId: string): Promise
       `Streak: ${habit.current_streak} • consecutive misses: ${habit.consecutive_misses}${deadline}`,
       `Today: ${today}`,
     ];
+    if (habit.kind && habit.kind !== 'custom') lines.unshift('Prebuilt habit');
     if (habit.description) lines.unshift(habit.description);
     embed.addFields({ name: `#${habit.id} • ${habit.name}`, value: lines.join('\n').slice(0, 1024) });
   }
@@ -127,7 +128,7 @@ export async function handleHabitsModal(interaction: ModalSubmitInteraction): Pr
 
   if (!(await isHabitSystemEnabled(userId, guildId))) {
     await interaction.reply({
-      content: 'Custom habit tracker is disabled. Enable it with `/feature-flags feature:habitTrackingEnabled enabled:true`.',
+      content: 'Custom habit tracker is disabled. Enable the **Habit tracker** flag in `/settings`.',
       flags: MessageFlags.Ephemeral,
     });
     return;

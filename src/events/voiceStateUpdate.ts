@@ -19,6 +19,11 @@ import { loadConfig } from '../utils/config';
 import { getDb } from '../database/db';
 import { dbRun } from '../database/helpers';
 import { resolveDisplayName } from '../utils/userNames';
+import {
+  handleVoiceJoinForHeartCoherence,
+  handleVoiceLeaveForHeartCoherence,
+  requireEnvPhotoOnSessionStart,
+} from '../services/prebuiltHabitService';
 
 export const name = Events.VoiceStateUpdate;
 
@@ -52,6 +57,7 @@ async function handleJoinedFocusChannel(
     await logSessionStart(client, guildId, userId, userName, sessionId);
     await refreshBreakReminder(client, guildId, userId);
     await promptPreviousTimeoutReview(client, guildId, userId, sessionId);
+    await requireEnvPhotoOnSessionStart(client, guildId, userId);
   }
 
   // Check if they're returning from a break
@@ -73,9 +79,18 @@ export async function execute(oldState: VoiceState, newState: VoiceState): Promi
     if (!newState.guild) return;
 
     const guildConfig = loadConfig().guilds[newState.guild.id];
+    const userId = newState.id;
+
+    // Heart coherence habit: any voice channel matching the configured channel.
+    if (newState.channelId && oldState.channelId !== newState.channelId) {
+      await handleVoiceJoinForHeartCoherence(newState.client, newState.guild.id, userId, newState.channelId);
+    }
+    if (oldState.channelId && oldState.channelId !== newState.channelId) {
+      handleVoiceLeaveForHeartCoherence(userId, oldState.channelId);
+    }
+
     if (!guildConfig || !guildConfig.voiceChannelId) return;
 
-    const userId = newState.id;
     const targetChannelId = guildConfig.voiceChannelId;
     const guildId = newState.guild.id;
     const userName =

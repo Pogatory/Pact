@@ -24,6 +24,8 @@ export interface HabitRow {
   start_date: string;
   last_streak_date?: string | null;
   active: number;
+  kind?: string | null;
+  config?: string | null;
 }
 
 export function formatMinutesAsHHMM(totalMinutes: number): string {
@@ -241,7 +243,7 @@ export async function completeHabit(params: {
   const { userId, guildId, habitId, attachment } = params;
 
   if (!(await isHabitSystemEnabled(userId, guildId))) {
-    return { ok: false, message: 'The custom habit system is disabled. Enable it with `/settings flags feature:habitTrackingEnabled enabled:true`.' };
+    return { ok: false, message: 'The custom habit system is disabled. Enable the **Habit tracker** flag in `/settings`.' };
   }
 
   const habit = await dbGet<HabitRow>(
@@ -250,6 +252,9 @@ export async function completeHabit(params: {
     [habitId, userId, guildId]
   );
   if (!habit) return { ok: false, message: `Habit #${habitId} was not found.` };
+  if (habit.kind && habit.kind !== 'custom') {
+    return { ok: false, message: `Habit "${habit.name}" is a prebuilt habit and is tracked automatically.` };
+  }
 
   const timezone = await getUserTimeZone(userId, guildId);
   const now = new Date();
@@ -348,6 +353,130 @@ export async function getTodayCompletion(
     'SELECT completed_at, on_time, proof_verified FROM habit_completions WHERE habit_id = ? AND date_key = ?',
     [habitId, dateKey]
   );
+}
+
+export async function getHabitByKind(
+  userId: string,
+  guildId: string,
+  kind: string
+): Promise<HabitRow | undefined> {
+  return dbGet<HabitRow>(
+    getDb(),
+    'SELECT * FROM habit_definitions WHERE user_id = ? AND guild_id = ? AND kind = ? AND active = 1 LIMIT 1',
+    [userId, guildId, kind]
+  );
+}
+
+export async function ensurePrebuiltHabit(params: {
+  userId: string;
+  guildId: string;
+  kind: string;
+  name: string;
+  description: string;
+  completionTimeMinutes?: number | null;
+  config: Record<string, any>;
+}): Promise<number> {
+  const db = getDb();
+  const existing = await getHabitByKind(params.userId, params.guildId, params.kind);
+  const configJson = JSON.stringify(params.config);
+  if (existing) {
+    await dbRun(
+      db,
+      `UPDATE habit_definitions
+       SET name = ?, description = ?, completion_time_minutes = ?, config = ?, updated_at = datetime('now')
+       WHERE id = ?`,
+      [
+        params.name,
+        params.description,
+        params.completionTimeMinutes ?? existing.completion_time_minutes ?? null,
+        configJson,
+        existing.id,
+      ]
+    );
+    return existing.id;
+  }
+  const timezone = await getUserTimeZone(params.userId, params.guildId);
+  const startDate = getDateKeyInTimeZone(new Date(), timezone);
+  const result = await dbRun(
+    db,
+    `INSERT INTO habit_definitions
+     (user_id, guild_id, name, description, completion_time_minutes, current_streak, consecutive_misses, start_date, active, kind, config)
+     VALUES (?, ?, ?, ?, ?, 0, 0, ?, 1, ?, ?)`,
+    [
+      params.userId,
+      params.guildId,
+      params.name,
+      params.description,
+      params.completionTimeMinutes ?? null,
+      startDate,
+      params.kind,
+      configJson,
+    ]
+  );
+  return result.lastID;
+}
+
+export async function updateHabitConfig(habit: HabitRow, config: Record<string, any>): Promise<void> {
+  await dbRun(
+    getDb(),
+    "UPDATE habit_definitions SET config = ?, updated_at = datetime('now') WHERE id = ?",
+    [JSON.stringify(config), habit.id]
+  );
+}
+
+export function parseHabitConfig(habit: HabitRow): Record<string, any> {
+  if (!habit.config) return {};
+  try {
+    const parsed = JSON.parse(habit.config);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Record a completion/failure for a prebuilt habit without proof checking.
+ * Mirrors the streak rules used by completeHabit.
+ */
+export async function recordHabitOutcome(params: {
+  habit: HabitRow;
+  dateKey: string;
+  onTime: boolean | null;
+}): Promise<{ streak: number; misses: number; alreadyRecorded: boolean }> {
+  const db = getDb();
+  const { habit, dateKey, onTime } = params;
+
+  const existing = await getTodayCompletion(habit.id, dateKey);
+  if (existing) {
+    return {
+      streak: Number(habit.current_streak) || 0,
+      misses: Number(habit.consecutive_misses) || 0,
+      alreadyRecorded: true,
+    };
+  }
+
+  await advanceHabitToDate(habit, dateKey);
+
+  await dbRun(
+    db,
+    `INSERT INTO habit_completions
+     (habit_id, user_id, guild_id, date_key, completed_at, on_time, proof_verified, proof_image_url)
+     VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`,
+    [habit.id, habit.user_id, habit.guild_id, dateKey, new Date().toISOString(), onTime === null ? null : onTime ? 1 : 0]
+  );
+
+  if (onTime === false) {
+    const next = applyFailure(Number(habit.current_streak) || 0, Number(habit.consecutive_misses) || 0);
+    habit.current_streak = next.streak;
+    habit.consecutive_misses = next.misses;
+  } else {
+    habit.current_streak = (Number(habit.current_streak) || 0) + 1;
+    habit.consecutive_misses = 0;
+  }
+  habit.last_streak_date = dateKey;
+  await persistStreak(habit);
+
+  return { streak: habit.current_streak, misses: habit.consecutive_misses, alreadyRecorded: false };
 }
 
 export function startHabitScheduler(client: Client): void {

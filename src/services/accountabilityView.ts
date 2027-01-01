@@ -260,7 +260,7 @@ export async function execute(interaction: ChatInputCommandInteraction, forcedSu
       const settings = await getAccountabilitySettings(userId, guildId);
       if (!settings) {
         await interaction.reply({
-          content: 'Accountability is not configured yet. Use `/accountability config` or invite a partner with `/accountability invite`.',
+          content: 'Accountability is not configured yet. Use the accountability buttons on `/status` to configure it or invite a partner.',
           flags: MessageFlags.Ephemeral,
         });
         return;

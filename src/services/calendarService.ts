@@ -8,6 +8,7 @@ import { logError } from '../utils/errorLogger';
 import { isFeatureEnabled } from '../utils/featureFlags';
 import { loadConfig } from '../utils/config';
 import { getNotionEvents } from './notionService';
+import { sendNotification } from './notificationService';
 import {
   formatTimeInTimeZone,
   getDateKeyInTimeZone,
@@ -240,34 +241,6 @@ async function sendJustificationRequest(
     const db = getDb();
     const timezone = await getUserTimeZone(userId, guildId);
 
-    const userSettings = await dbGet<any>(
-      db,
-      'SELECT personal_channel_id, dm_summary_enabled FROM user_settings WHERE user_id = ?',
-      [userId]
-    );
-
-    const dmEnabled = Boolean(Number(userSettings?.dm_summary_enabled));
-    if (!userSettings?.personal_channel_id && !dmEnabled) {
-      console.log(`No personal channel or DM configured for user ${userId}`);
-      return;
-    }
-
-    const guild = client.guilds.cache.get(guildId);
-    if (!guild) return;
-
-    let channel: TextChannel | undefined;
-    if (userSettings.personal_channel_id) {
-      channel = guild.channels.cache.get(userSettings.personal_channel_id) as TextChannel | undefined;
-      if (!channel) {
-        try {
-          const fetched = await guild.channels.fetch(userSettings.personal_channel_id);
-          if (fetched?.isTextBased() && 'send' in fetched) channel = fetched as TextChannel;
-        } catch {
-          channel = undefined;
-        }
-      }
-    }
-
     // Build change description
     const changeDesc = changes.map(c => {
       switch (c.changeType) {
@@ -283,15 +256,8 @@ async function sendJustificationRequest(
     }).slice(0, 3).join('\n');
 
     const sendContent = `⚠️ <@${userId}> Calendar change detected!\n\n${changeDesc}${changes.length > 3 ? `\n_...and ${changes.length - 3} more_` : ''}\n\n📝 Please use \`/justify\` to explain why these changes were made.`;
-    let message: any = null;
-    if (dmEnabled) {
-      try {
-        const user = await client.users.fetch(userId);
-        message = await user.send(sendContent);
-      } catch {}
-    }
-    if (!message && channel) message = await channel.send(sendContent);
-    if (!message) return;
+    const { sent, message } = await sendNotification(client, guildId, userId, 'calendar', sendContent);
+    if (!sent || !message) return;
 
     // Store message ID for later editing
     await dbRun(
@@ -335,61 +301,19 @@ async function sendReminder(
   event: CalendarEvent
 ): Promise<void> {
   try {
-    const guild = client.guilds.cache.get(guildId);
-    if (!guild) return;
-
     const config = loadConfig();
     const guildConfig = config.guilds[guildId];
     if (!guildConfig || !guildConfig.voiceChannelId) return;
 
-    const db = getDb();
-    const userSettings = await dbGet<any>(
-      db,
-      'SELECT personal_channel_id, dm_summary_enabled FROM user_settings WHERE user_id = ?',
-      [userId]
-    );
-
-    let channel: TextChannel | undefined;
-
-    if (userSettings?.personal_channel_id) {
-      try {
-        const fetchedChannel = await guild.channels.fetch(userSettings.personal_channel_id);
-        if (fetchedChannel && fetchedChannel.isTextBased() && 'send' in fetchedChannel) {
-          channel = fetchedChannel as TextChannel;
-        }
-      } catch (error) {
-        console.warn(`Unable to fetch personal channel ${userSettings.personal_channel_id} for user ${userId}:`, error);
-      }
-    }
-    
-    if (!channel) {
-      // Fall back to finding a general channel
-      channel = guild.channels.cache.find(
-        ch => ch.isTextBased() && ch.name.includes('general')
-      ) as TextChannel;
-    }
-
     const reminderDelayMinutes = config.reminderDelayMinutes ?? REMINDER_DELAY;
     const reminderText = `⚠️ <@${userId}> Reminder: Your task "${event.summary}" started ${reminderDelayMinutes} minutes ago! Please join <#${guildConfig.voiceChannelId}> to track your focus time.`;
 
-    if (Number(userSettings?.dm_summary_enabled)) {
-      try {
-        const user = await client.users.fetch(userId);
-        await user.send(reminderText);
-        console.log(`📨 Sent reminder to ${userId} for event: ${event.summary} via DM`);
-        return;
-      } catch (dmError) {
-        console.warn(`Failed to DM reminder to ${userId}:`, dmError);
-      }
-    }
-
-    if (!channel) {
-      console.warn(`No suitable text channel found for user ${userId} in guild ${guildId}`);
+    const { sent } = await sendNotification(client, guildId, userId, 'calendar', reminderText);
+    if (!sent) {
+      console.warn(`No suitable notification destination found for user ${userId} in guild ${guildId}`);
       return;
     }
-    await channel.send(reminderText);
-    
-    console.log(`📨 Sent reminder to ${userId} for event: ${event.summary} in channel ${channel.id}`);
+    console.log(`📨 Sent reminder to ${userId} for event: ${event.summary}`);
   } catch (error) {
     console.error('Error sending reminder:', error);
   }

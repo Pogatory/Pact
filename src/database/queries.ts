@@ -89,7 +89,7 @@ export function logBreakEnd(userId: string, returnedOnTime: boolean): Promise<nu
     const now = new Date().toISOString();
     db.run(
       `UPDATE breaks
-       SET end_time = ?, returned_on_time = ?
+       SET end_time = ?, returned_on_time = ?, reason_pending = 0
        WHERE id = (
          SELECT id FROM breaks
          WHERE user_id = ? AND end_time IS NULL

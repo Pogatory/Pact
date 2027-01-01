@@ -46,7 +46,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     const logChannel = interaction.options.getChannel('log_channel') ?? interaction.channel;
     if (!logChannel || !('id' in logChannel)) {
       await interaction.reply({
-        content: '❌ Could not determine a log channel. Provide one or run `/setup` in a channel/thread.',
+        content: '❌ Could not determine a log channel. Provide one or run `/config` in a channel/thread.',
         flags: MessageFlags.Ephemeral,
       });
       return;

@@ -10,6 +10,8 @@ import {
 } from '../services/aiService';
 import { ResolvedAiConfig } from '../types';
 import { logError } from '../utils/errorLogger';
+import { recordBreakReasonFromMessage } from '../services/breakReasonService';
+import { handleEnvPhotoMessage } from '../services/prebuiltHabitService';
 
 export const name = Events.MessageCreate;
 
@@ -239,6 +241,10 @@ export async function execute(message: Message): Promise<void> {
     if (!clientUser) return;
     if (message.author.bot) return;
     if (!message.channel.isTextBased() || !message.channel.isSendable()) return;
+
+    // Message-driven flows (break reasons, environment photos) consume the reply first.
+    if (await recordBreakReasonFromMessage(message)) return;
+    if (await handleEnvPhotoMessage(message)) return;
 
     const config = getAiConfig();
     if (!config.enabled) return;

@@ -103,6 +103,9 @@ client.once('ready', () => {
   const { startHabitScheduler } = require('./services/customHabitService');
   startHabitScheduler(client);
 
+  const { startPrebuiltHabitScheduler } = require('./services/prebuiltHabitService');
+  startPrebuiltHabitScheduler(client);
+
   const { startProductivityReviewScheduler } = require('./services/productivityReviewService');
   startProductivityReviewScheduler(client);
 

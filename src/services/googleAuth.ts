@@ -3,7 +3,11 @@ import fs from 'fs';
 import path from 'path';
 import { OAuth2Client } from 'google-auth-library';
 
-const SCOPES = ['https://www.googleapis.com/auth/calendar.readonly'];
+const SCOPES = [
+  'https://www.googleapis.com/auth/calendar.readonly',
+  // Needed for reality calendar event creation; re-run `npm run setup:calendar` to grant it.
+  'https://www.googleapis.com/auth/calendar.events',
+];
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
 const TOKEN_PATH = process.env.GOOGLE_TOKEN_PATH || path.join(PROJECT_ROOT, 'token.json');
 const CREDENTIALS_PATH = process.env.GOOGLE_CREDENTIALS_PATH || path.join(PROJECT_ROOT, 'credentials.json');
