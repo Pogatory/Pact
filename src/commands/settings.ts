@@ -60,7 +60,7 @@ const PAGE_COUNT = 4;
 
 export const data = new SlashCommandBuilder()
   .setName('settings')
-  .setDescription('Personal settings: basics, summary, delivery, flags, prebuilt habits, integrations, and accountability');
+  .setDescription('Personal settings: basics, summary, delivery, flags, habits, integrations, accountability');
 
 const textField = (id: string, label: string, required = false, value?: string) =>
   new ActionRowBuilder<TextInputBuilder>().addComponents(
