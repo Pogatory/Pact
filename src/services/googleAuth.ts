@@ -69,8 +69,24 @@ export function getAuthUrl(): string {
   const tempClient = createOAuthClient();
   return tempClient.generateAuthUrl({
     access_type: 'offline',
+    prompt: 'consent',
     scope: SCOPES,
   });
+}
+
+/**
+ * True when the saved token grants the scope (or full calendar access).
+ * Tokens without a recorded scope are assumed valid and checked by the API.
+ */
+export function tokenHasScope(required: string): boolean {
+  try {
+    const token = JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf-8'));
+    if (!token.scope) return true;
+    const scopes = String(token.scope).split(/\s+/);
+    return scopes.includes(required) || scopes.includes('https://www.googleapis.com/auth/calendar');
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -79,7 +95,16 @@ export function getAuthUrl(): string {
 export async function getTokenFromCode(code: string): Promise<void> {
   const tempClient = createOAuthClient();
   const { tokens } = await tempClient.getToken(code);
-  fs.writeFileSync(TOKEN_PATH, JSON.stringify(tokens));
+  let existing: any = {};
+  try {
+    if (fs.existsSync(TOKEN_PATH)) existing = JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf-8'));
+  } catch {
+    existing = {};
+  }
+  const merged = { ...existing, ...tokens };
+  if (!tokens.scope) merged.scope = SCOPES.join(' ');
+  if (!merged.refresh_token && existing.refresh_token) merged.refresh_token = existing.refresh_token;
+  fs.writeFileSync(TOKEN_PATH, JSON.stringify(merged));
   oauth2Client = null;
   calendarClient = null;
   console.log('✅ Token stored to', TOKEN_PATH);

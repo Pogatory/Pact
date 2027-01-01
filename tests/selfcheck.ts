@@ -53,6 +53,13 @@ check('feature flags fit in one select menu and have unique names', () => {
   assert.strictEqual(new Set(FEATURE_FLAGS.map(f => f.name)).size, FEATURE_FLAGS.length);
 });
 
+check('retired feature flags are removed', () => {
+  const names: string[] = FEATURE_FLAGS.map(f => f.name);
+  for (const retired of ['dmFocusEnabled', 'realityCalendarEnabled', 'heartCoherenceEnabled', 'environmentHabitEnabled']) {
+    assert.ok(!names.includes(retired), `${retired} should no longer be a feature flag`);
+  }
+});
+
 check('habit time helpers round-trip', () => {
   assert.strictEqual(formatMinutesAsHHMM(0), '00:00');
   assert.strictEqual(formatMinutesAsHHMM(1439), '23:59');

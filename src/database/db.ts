@@ -39,6 +39,8 @@ function createTables(): void {
         completion_image_url TEXT,
         completion_note TEXT,
         log_message_id TEXT,
+        guild_id TEXT,
+        log_channel_id TEXT,
         timeout_reviewed BOOLEAN DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
@@ -420,6 +422,14 @@ function createTables(): void {
             if (err) console.error('Error adding completion_note column to sessions:', err);
             else console.log('Added completion_note column to sessions');
           });
+        }
+        for (const column of ['guild_id', 'log_channel_id']) {
+          if (!columns.some(col => col.name === column)) {
+            db.run(`ALTER TABLE sessions ADD COLUMN ${column} TEXT`, (err) => {
+              if (err) console.error(`Error adding sessions.${column} column:`, err);
+              else console.log(`Added ${column} column to sessions`);
+            });
+          }
         }
         const hasTimeoutReviewed = columns.some(col => col.name === 'timeout_reviewed');
         if (!hasTimeoutReviewed) {

@@ -377,13 +377,17 @@ export async function ensurePrebuiltHabit(params: {
   config: Record<string, any>;
 }): Promise<number> {
   const db = getDb();
-  const existing = await getHabitByKind(params.userId, params.guildId, params.kind);
+  const existing = await dbGet<HabitRow>(
+    db,
+    'SELECT * FROM habit_definitions WHERE user_id = ? AND guild_id = ? AND kind = ? LIMIT 1',
+    [params.userId, params.guildId, params.kind]
+  );
   const configJson = JSON.stringify(params.config);
   if (existing) {
     await dbRun(
       db,
       `UPDATE habit_definitions
-       SET name = ?, description = ?, completion_time_minutes = ?, config = ?, updated_at = datetime('now')
+       SET name = ?, description = ?, completion_time_minutes = ?, config = ?, active = 1, updated_at = datetime('now')
        WHERE id = ?`,
       [
         params.name,

@@ -93,7 +93,6 @@ export async function handleBreakSelection(interaction: StringSelectMenuInteract
 
     const userId = interaction.user.id;
     const userName = getInteractionDisplayName(interaction);
-    const guildId = interaction.guildId ?? 'dm';
 
     const db = getDb();
     const session = await dbGet<any>(
@@ -109,6 +108,8 @@ export async function handleBreakSelection(interaction: StringSelectMenuInteract
       });
       return;
     }
+
+    const guildId = session.guild_id || interaction.guildId || 'dm';
 
     const lastBreak = await dbGet<{ end_time?: string }>(
       db,

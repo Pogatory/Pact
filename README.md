@@ -1,6 +1,6 @@
 # Pact Discord Bot
 
-**Version:** 4.1.1
+**Version:** 4.2.0
 
 A Discord bot for habit contract tracking with voice channel focus monitoring, Google Calendar / Notion task linking, daily summaries, automated reminders, fleeting notes, accountability partners, lockdown mode, weekly productivity reviews, and an AI chatbot using the Flowmodoro framework.
 
@@ -9,7 +9,7 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🎯 **Habit Contract Tracking**: Monitor daily schedules and task commitments
 - 🎤 **Voice Channel Monitoring**: Automatically track focus sessions when joining the configured focus voice channel
 - 📋 **Session Logging**: Dedicated log channel with real-time session tracking, buttons, and summaries
-- ✅ **Session Outcomes**: Mark sessions as finished (with optional proof image), stopped, or on break via buttons, `/finish`, or `/focus`
+- ✅ **Session Outcomes**: Mark sessions as finished (with optional proof image), stopped, or on break via buttons or `/finish`
 - ⏰ **Smart Timeout System**: Pings users who leave without marking a session; auto-marks as timeout after 5 more minutes
 - 🔗 **Task Linking**: Auto-links a session to the current/upcoming task, or link manually with `/link`
 - 📅 **Google Calendar Integration**: Read-only calendar access; schedules reminders and detects same-day task changes
@@ -35,15 +35,25 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 - 🔐 **Admin Tools**: Server setup, calendar/Notion management, graceful shutdown, and centralized error logging
 - ☕ **Hourly Break Reminder**: Reminds you after 1 hour of focus (reset by breaks), configurable on/off from `/settings`
 - ⏪ **Timed-Out Session Review**: Starting a new session after a timeout asks whether to mark the old one finished, unfinished, or continue it
-- 📬 **Per-Feature Notification Delivery**: each notification type (daily summary, break reminders, session notices, calendar notices) can be delivered to a DM or a specific channel/thread
-- 💬 **DM Focus Sessions**: toggleable `/focus` command starts a session without joining a voice channel (works from DMs); the session message's buttons handle finish/break/stop
+- 📬 **Per-Feature Notification Delivery**: each notification type (daily summary, break reminders, focus interface, calendar notices) can be delivered to a DM or a specific channel/thread; admins set the server default focus interface
+- 💬 **DM Focus Interface**: join the focus voice channel to start a session; your `/settings` Focus interface route can deliver the session message and buttons to DMs instead of a channel
 - 🛌 **Break Reasons**: optional flag that asks for and records a reason whenever you start a break
-- 🗓️ **Reality Calendar**: separately linked calendar that receives an event (start/end, task name, break time and reasons) whenever a focus session ends (finished, stopped, or timed out)
-- 🫀 **Prebuilt Habit — Heart Coherence**: at a set time, join a designated voice channel; the bot plays `assets/heart-coherence.mp3`; the habit completes when the mp3 ends or you leave the channel
-- 🧹 **Prebuilt Habit — Environment Optimization**: upload example workspace photos + instructions; before a session you submit a new photo and the decision AI judges whether your environment is optimized
+- 🗓️ **Reality Calendar**: separately linked calendar that receives an event (start/end, task name, break time + intervals and reasons) for valid focus sessions ending within the session policy (finished, stopped, or timed out)
+- 🫀 **Prebuilt Habit — Heart Coherence**: toggleable when the habit tracker flag is on; at a set time, join a designated voice channel; the bot plays `assets/heart-coherence.mp3`; the habit completes when the mp3 ends or you leave the channel
+- 🧹 **Prebuilt Habit — Environment Optimization**: toggleable when the habit tracker flag is on; upload example workspace photos + instructions; before a session you submit a new photo and the decision AI judges whether your environment is optimized
 - 🧱 **Reliability**: WAL-mode SQLite with extra indexes and clean shutdown checkpoints, scheduler overlap guards, timer restoration for open sessions/breaks after restarts, and component-limit validation for Discord modals
 
 > **Removed features:** The token/gacha system and daily `/habits submit` tracker were removed; the custom habit tracker is the active habit system. Their code is preserved in [`archive/`](archive/README.md) for future reuse.
+
+## What's New in 4.2.0
+
+- **Focus interface**: removed `/focus` and the `dmFocusEnabled` flag. Sessions always start by joining the configured focus voice channel; users choose DM or channel in `/settings` → Delivery → **Focus interface**, and admins set the server default in `/config`.
+- **Habit tracker**: `/habits` is disabled while the Habit tracker flag is off. Heart coherence and environment optimization are now toggleable prebuilt habits under the Habit tracker flag (no separate flags); `/settings` page 2 has a prebuilt-habits dropdown.
+- **Heart coherence mp3**: waits for voice connection readiness, checks Connect/Speak permissions, and reports playback/connection errors instead of failing silently.
+- **Reality calendar**: removed the duplicate feature flag and enabled toggle (linked calendar ID is the switch). Events are skipped unless the session duration is within the session policy (`minMinutes`–`maxMinutes`), and break lines now show the time range, e.g. `Break between 12:43 to 12:51 (8m): reason`.
+- **Google Calendar auth**: `/config` and `npm run setup:calendar` request `calendar.events`; missing scope now produces an actionable error. Users who authorized before this must re-run `npm run setup:calendar`, approve the new scope, and restart the bot.
+- **Bug fix**: `/config` Previous/Next buttons no longer share the same custom ID when there are two pages.
+- **Admin**: `adminUserId` can be set in `config.json` or via `/config`; README version bumped to 4.2.0.
 
 ## What's New in 4.1.1
 
@@ -54,11 +64,10 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 ## What's New in 4.1.0
 
 - `/prebuilt` was removed; prebuilt habit configuration now lives in `/settings` → **Feature Flags** (buttons appear when the heart coherence / environment optimization flags are on, and you add example photos by pressing **Add example photo** and sending the photo with optional instructions as the caption).
-- `/focus` was reduced to a single command that starts a session without a voice channel; its duplicated `break`/`finish`/`stop` subcommands were removed because the session message buttons (and `/finish`) already cover them.
 - `/settings` buttons were consolidated — each button edits a whole group in one form:
   - **Basics**: timezone, reminder channel, summary channel, break reminder
   - **Summary & Productivity**: summary time, daily-summary DM, productivity mode/percent/stdev multiplier
-  - **Delivery**: routes for all four notification features
+  - **Delivery**: routes for all four notification features, including your focus interface (DM or channel)
   - **Integrations** page: single **Notion** form (connect or disconnect by leaving the database ID empty) and **Reality Calendar**
   - **Feature flags** are now one multi-select dropdown instead of ten toggle buttons
 - `/config` was consolidated to two pages: **Server & Reminders** (reminder delay, admin, focus voice channel, session log channel, and an optional debug-summary recipient) and **AI Chatbot** forms on page 1, **Google Calendar** + **Calendar Auth** on the Connections page. The separate Send Debug Summary button is now a field in the Server & Reminders form.
@@ -67,12 +76,12 @@ A Discord bot for habit contract tracking with voice channel focus monitoring, G
 
 - Focus timeout notification now points at real actions (`/finish` and the session log buttons) instead of the removed `/session` commands; other stale command references in user-facing copy were fixed too.
 - Notification delivery is now configured per feature (daily summary, break reminders, session notices, calendar notices) as **DM** or a **channel/thread**, via `/settings` → **Notification Delivery**. The old "daily summary in DMs" flag is kept as the legacy default.
-- **DM focus sessions** (`dmFocusEnabled`): `/focus` starts a focus session without a voice channel, including from DMs; the session message buttons control finish/break/stop. DM sessions skip the min-duration discard policy and post their summary embed back to the user.
+- **Focus interface**: sessions always start by joining the configured focus voice channel. Each user chooses in `/settings` → Delivery whether the session message and buttons go to a channel or DMs; admins set the server default in `/config`.
 - **Break reasons** (`breakReasonsEnabled`): after choosing a break duration the bot asks why; your next message is stored on the break and shown in the reality calendar event.
-- **Reality calendar** (`realityCalendarEnabled`): link a separate calendar in `/settings` → **Reality Calendar**. Ended sessions (finished, stopped, or timed out) create an event titled with the session task, spanning the real start/end time, with focus duration, break time, break reasons, and completion type in the description.
+- **Reality calendar**: link a separate calendar in `/settings` → **Reality Calendar** by entering its calendar ID (blank unlinks). Ended sessions (finished, stopped, or timed out) create an event titled with the session task, spanning the real start/end time, with focus duration, break time, break reasons, and completion type in the description.
 - **Prebuilt habits** appear in `/habits` when their flag is on:
-  - **Heart coherence** (`heartCoherenceEnabled`): configure via `/settings` → Feature Flags → **Heart coherence** (join time, voice channel, mp3 toggle, join window; default 60 min). The bot joins the channel, plays the (renameable) `assets/heart-coherence.mp3` (override with `HEART_COHERENCE_MP3_PATH`), and marks the habit done when the mp3 ends or you leave.
-  - **Environment optimization** (`environmentHabitEnabled`): configure via `/settings` → Feature Flags → **Environment** (mode: every session or first session of the day, photo window, default 10 min) and **Add example photo** (send a photo in your next message; the caption becomes the judge instructions; saved locally under `assets/env-examples/`). Before a session the bot asks for a photo; the decision AI compares it to your examples and marks the habit passed/failed. No photo within the window fails the habit for the day. Pending photo requests and example captures are stored in SQLite and survive restarts.
+  - **Heart coherence**: toggleable prebuilt habit (requires the `habitTrackingEnabled` flag); configure via `/settings` → **Heart coherence** (join time, voice channel, mp3 toggle, join window; default 60 min). The bot joins the channel, plays the (renameable) `assets/heart-coherence.mp3` (override with `HEART_COHERENCE_MP3_PATH`), and marks the habit done when the mp3 ends or you leave.
+  - **Environment optimization**: toggleable prebuilt habit (requires the `habitTrackingEnabled` flag); configure via `/settings` → **Environment** (mode: every session or first session of the day, photo window, default 10 min) and **Add example photo** (send a photo in your next message; the caption becomes the judge instructions; saved locally under `assets/env-examples/`). Before a session the bot asks for a photo; the decision AI compares it to your examples and marks the habit passed/failed. No photo within the window fails the habit for the day. Pending photo requests and example captures are stored in SQLite and survive restarts.
 - Google OAuth now requests `calendar.events` scope for reality calendar events — re-run `npm run setup:calendar` once after upgrading.
 
 ## What's New in 3.10.0
@@ -116,7 +125,6 @@ Pact uses button/form interfaces for consolidated commands and keeps only non-ov
 ### Focus Sessions
 
 - `/finish [image]` - Complete current session with optional proof
-- `/focus` - Start a focus session without a voice channel; works in DMs when **DM focus sessions** is enabled. The session message buttons handle Finished / Break / Stop
 - `/upload image:<file>` - Add/replace screenshot for your most recent completed session
 - `/link` - Link current session to a task from today (Notion or Google Calendar)
 - `/justify reason:<text>` - Explain recent calendar task changes
@@ -227,16 +235,16 @@ Sessions shorter than **10 minutes** or longer than **5 hours** are deleted and 
 
 ### Prebuilt Habits
 
-Both prebuilt habits are off by default and are toggled from `/settings` → Feature Flags (page 2). When enabled they appear in `/habits` and are tracked automatically (they cannot be completed manually). Once enabled, their configuration buttons appear on the same page.
+Prebuilt habits require the **Habit tracker** feature flag (`habitTrackingEnabled`). When it is on, toggle each prebuilt habit on/off in the prebuilt habits dropdown on `/settings` page 2. Enabled ones appear in `/habits` and are tracked automatically (they cannot be completed manually), and their configuration buttons appear on the same page.
 
-**Heart coherence** (`heartCoherenceEnabled`)
+**Heart coherence**
 - **Heart coherence** button in `/settings` sets the join time, designated voice channel, mp3 toggle, and the join window in minutes (default 60)
 - At the join time the bot reminds you to join the channel (once per day, within the join window)
 - When you join, the bot joins the channel and plays `assets/heart-coherence.mp3` (rename/replace that file or set `HEART_COHERENCE_MP3_PATH`). If mp3 playback is off, or the mp3 file is missing, the habit completes on join
 - The habit is marked done when the mp3 finishes or you leave the voice channel
 - Being within 5 minutes of the join time counts as on time; joining later counts as late; joining after the window closes is ignored
 
-**Environment optimization** (`environmentHabitEnabled`)
+**Environment optimization**
 - **Add example photo** button in `/settings`: send a photo in your next message (saved to `assets/env-examples/`, repeat for multiple environments); your message text becomes the judge AI instructions (e.g. "water bottle nearby, no phones visible"). Type `cancel` to stop. **Environment** button configures the mode and window
 - **Environment** button → `Clear example photos: true` removes example photos (and their local files); the habit is skipped while no examples exist
 - Before a session starts the bot asks for a photo. Submit an image within the window; the decision AI compares it to your examples/instructions and marks the habit passed or failed for the day. No photo in time fails the habit for the day
@@ -244,7 +252,7 @@ Both prebuilt habits are off by default and are toggled from `/settings` → Fea
 
 ### Custom Habit Tracker
 
-- Per-user, per-server toggle in `/settings` → Feature Flags (`habitTrackingEnabled`)
+- Per-user, per-server toggle in `/settings` → Feature Flags (`habitTrackingEnabled`); disabled `/habits` replies as disabled and does nothing
 - Optional per-habit deadline in the user's timezone with a deterministic 5-minute grace window
 - Optional proof image sent to the decision model for validation (fails open if the model is unavailable)
 - Duplicate active names are rejected; `/habits edit` updates name, description, or deadline (`none` clears it)
@@ -300,7 +308,7 @@ Ping the bot in any channel or thread. It reads recent channel history and image
 5. Run `npm run setup:calendar` (or `npm run setup:calendar -- <code>`) and save `token.json` (or set `GOOGLE_TOKEN_PATH`). The token needs both `calendar.readonly` and `calendar.events` (the events scope is used by the reality calendar) — re-run setup after upgrading from 3.x
 6. In Discord: connect calendars from `/config` → Google Calendar
 
-**Reality calendar:** link a separate calendar in `/settings` → **Reality Calendar** (calendar ID + enabled) and turn on the `realityCalendarEnabled` flag. It is independent of the task calendars and only receives finished focus sessions as events.
+**Reality calendar:** link a separate calendar in `/settings` → **Reality Calendar** by entering its calendar ID (blank unlinks). Linking activates it; it is independent of the task calendars and only receives finished focus sessions as events.
 
 For each linked calendar the bot checks today's events every minute (user timezone), schedules voice reminders, pings users not in the focus channel, detects same-day deletions/renames/reschedules for justifications, and tracks task outcomes. Tasks from Notion replace Google Calendar tasks for users who connect Notion.
 
@@ -320,7 +328,7 @@ The bot auto-detects the title and date properties (override with `date_property
 - **Threads:**
   - The AI chatbot works in threads (it joins the thread when pinged).
   - Daily summaries, personal reminders, and session log channels can be configured to a thread via `/settings` (channel fields) or `/config` (log channel).
-  - `/focus` and `/finish` work in threads and DMs, but the **focus voice channel** must be a voice channel — Discord threads are text-only, so a voice channel cannot be a thread.
+  - `/finish` works in threads, and session messages can be routed to DMs; the **focus voice channel** must be a voice channel — Discord threads are text-only, so a voice channel cannot be a thread.
 
 ### Feature Flags (Per User)
 
@@ -332,14 +340,10 @@ All optional features are **off by default**. Each user chooses what to enable; 
 | `calendarJustificationsEnabled` | Ask you to explain same-day calendar changes with `/justify` |
 | `productivityReviewEnabled` | Improved/unchanged/declined weekly report with STOP / START / CONTINUE |
 | `selfRegulationEnabled` | Show the self-regulation section/button in weekly reviews and ping you the next day if missing |
-| `habitTrackingEnabled` | Custom habit tracker (`/habits`) |
-| `dmFocusEnabled` | `/focus` command: run focus sessions without a voice channel, including from DMs |
+| `habitTrackingEnabled` | Habit tracker (`/habits`) with toggleable prebuilt habits (heart coherence, environment optimization) |
 | `breakReasonsEnabled` | Ask for and record a break reason whenever a break starts |
-| `realityCalendarEnabled` | Write finished focus sessions to the linked reality calendar |
-| `heartCoherenceEnabled` | Prebuilt heart coherence habit (voice channel + mp3) |
-| `environmentHabitEnabled` | Prebuilt environment optimization habit (example photo + AI judge) |
 
-The flags are stored per Discord user in `user_feature_flags`; old server-wide flag entries in `config.json` are ignored. Prebuilt habit flags create/remove their habit row per server, and DM focus sets the session's guild context to `dm`.
+The flags are stored per Discord user in `user_feature_flags`; old server-wide flag entries in `config.json` are ignored. Prebuilt habits are toggled per server from `/settings` when `habitTrackingEnabled` is on. Focus interface is a per-user `/settings` route (DM or channel) whose fallback default is set by admins in `/config`. Reality calendar activation is the linked calendar ID in `/settings` → Reality Calendar.
 
 ### Environment Variables
 
@@ -427,7 +431,7 @@ archive/                   # Preserved legacy commands (session stop/break/modif
 - `npm run deploy` — Deploy slash commands
 - `npm run setup:calendar` — Google OAuth helper
 - `npm run typecheck` — Typecheck
-- `npm test` — Typecheck + unit self-check (`tests/selfcheck.ts`, 9 checks)
+- `npm test` — Typecheck + unit self-check (`tests/selfcheck.ts`, 10 checks)
 - `npm run test:unit` — Pure-logic self-check only (routing, habit times, streak rules, windows)
 - Voice playback requires `ffmpeg-static` (binary downloaded at install) and `opusscript`
 

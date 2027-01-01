@@ -101,8 +101,14 @@ async function buildConfigPage(
 
   const rows: Array<ActionRowBuilder<any>> = [
     new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`config_page:${(safePage - 1 + PAGE_COUNT) % PAGE_COUNT}`).setLabel('Previous').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId(`config_page:${(safePage + 1) % PAGE_COUNT}`).setLabel('Next').setStyle(ButtonStyle.Primary)
+      new ButtonBuilder()
+        .setCustomId(`config_page:${(safePage - 1 + PAGE_COUNT) % PAGE_COUNT}:prev`)
+        .setLabel('Previous')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`config_page:${(safePage + 1) % PAGE_COUNT}:next`)
+        .setLabel('Next')
+        .setStyle(ButtonStyle.Primary)
     ),
   ];
 
@@ -235,6 +241,12 @@ export async function handleConfigModal(interaction: ModalSubmitInteraction): Pr
       }
     }
 
+    const focusInterfaceRaw = field('focus_interface').toLowerCase();
+    if (focusInterfaceRaw && focusInterfaceRaw !== 'dm' && focusInterfaceRaw !== 'channel') {
+      await interaction.reply({ content: '❌ Default focus interface must be `dm` or `channel`.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+
     config.reminderDelayMinutes = Math.floor(delay);
     if (/^none$/i.test(adminRaw)) {
       delete config.adminUserId;
@@ -243,10 +255,11 @@ export async function handleConfigModal(interaction: ModalSubmitInteraction): Pr
       config.adminUserId = adminRaw;
       setErrorLoggerAdmin(adminRaw);
     }
-    if (guildId && (voice || log)) {
+    if (guildId && (voice || log || focusInterfaceRaw)) {
       if (!config.guilds[guildId]) config.guilds[guildId] = {};
       if (voice) config.guilds[guildId].voiceChannelId = voice;
       if (log) config.guilds[guildId].logChannelId = log;
+      if (focusInterfaceRaw) config.guilds[guildId].focusInterface = focusInterfaceRaw === 'dm' ? 'dm' : 'channel';
     }
     saveConfig(config);
 

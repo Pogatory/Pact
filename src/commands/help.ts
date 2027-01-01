@@ -5,7 +5,6 @@ const SECTIONS: Array<{ name: string; value: string }> = [
     name: 'Focus sessions',
     value: [
       '`/finish [image]` — complete active session',
-      '`/focus` — start a focus session without joining the voice channel (works from DMs; enable DM focus sessions in `/settings`)',
       '`/upload image` — add/replace screenshot for last completed session',
       '`/link` — link active session to a calendar/Notion task',
       '`/justify reason` — explain recent calendar task changes',

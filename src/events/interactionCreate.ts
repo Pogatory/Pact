@@ -8,7 +8,7 @@ import {
   MessageFlags,
 } from 'discord.js';
 import { handleBreakSelection, startBreak } from '../services/breakService';
-import { completeSession, cancelSessionTimeout, handleTimeoutReviewButton } from '../services/sessionService';
+import { completeSession, cancelSessionTimeout, handleTimeoutReviewButton, updateSessionLogMessage } from '../services/sessionService';
 import { getDb } from '../database/db';
 import { dbGet, dbRun } from '../database/helpers';
 import { handleStatsPageButton } from '../commands/stats';
@@ -64,7 +64,7 @@ export async function execute(interaction: Interaction): Promise<void> {
         await handleBreakSelection(interaction);
       } else if (interaction.customId === 'select_task') {
         await handleTaskSelection(interaction);
-      } else if (interaction.customId === 'settings_flags_select') {
+      } else if (interaction.customId === 'settings_flags_select' || interaction.customId === 'settings_prebuilt_select') {
         await handleSettingsSelectMenu(interaction);
       }
     } else if (interaction.isModalSubmit()) {
@@ -118,8 +118,6 @@ export async function execute(interaction: Interaction): Promise<void> {
 
 async function handleSessionButton(interaction: ButtonInteraction): Promise<void> {
   try {
-    const guildId = interaction.guildId ?? 'dm';
-
     // Defer reply immediately to prevent timeout (Discord requires response within 3 seconds)
     await interaction.deferReply();
 
@@ -133,6 +131,8 @@ async function handleSessionButton(interaction: ButtonInteraction): Promise<void
       await interaction.editReply({ content: '❌ Session not found.' });
       return;
     }
+
+    const guildId = session.guild_id || interaction.guildId || 'dm';
 
     if (session.user_id !== interaction.user.id) {
       await interaction.editReply({ content: '❌ This is not your session!' });
@@ -270,7 +270,7 @@ async function handleCustomBreakModal(interaction: any): Promise<void> {
 
     const breakEndTime = await startBreak(
       interaction.client,
-      interaction.guildId ?? 'dm',
+      session.guild_id || interaction.guildId || 'dm',
       userId,
       userName,
       focusDuration,
@@ -367,42 +367,20 @@ async function handleTaskSelection(interaction: any): Promise<void> {
     });
 
     // Update the session log message to show the linked task
-    if (session.log_message_id && guildId && interaction.guild) {
+    if (session.log_message_id && guildId) {
       try {
-        const { loadConfig } = require('../utils/config');
-        const guildConfig = loadConfig().guilds[guildId];
-
-        if (guildConfig?.logChannelId) {
-          let logChannel = interaction.guild.channels.cache.get(guildConfig.logChannelId);
-          if (!logChannel) {
-            logChannel = (await interaction.guild.channels.fetch(guildConfig.logChannelId).catch(() => null)) ?? undefined;
-          }
-          if (logChannel?.isTextBased() && 'messages' in logChannel) {
-            const message = await logChannel.messages.fetch(session.log_message_id);
-            if (message?.embeds[0]) {
-              const embed = EmbedBuilder.from(message.embeds[0]);
-              const existingFields = embed.data.fields || [];
-              const taskFieldIndex = existingFields.findIndex((f: any) => f.name === '📋 Current Task');
-
-              if (taskFieldIndex >= 0) {
-                existingFields[taskFieldIndex] = {
-                  name: '📋 Current Task',
-                  value: `${taskName} (${timeStr})`,
-                  inline: false,
-                };
-              } else {
-                existingFields.push({
-                  name: '📋 Current Task',
-                  value: `${taskName} (${timeStr})`,
-                  inline: false,
-                });
-              }
-
-              embed.setFields(existingFields);
-              await message.edit({ embeds: [embed] });
-            }
-          }
-        }
+        await updateSessionLogMessage(interaction.client, guildId, session, embed => {
+          const existingFields = embed.data.fields || [];
+          const taskFieldIndex = existingFields.findIndex((f: any) => f.name === '📋 Current Task');
+          const taskField = {
+            name: '📋 Current Task',
+            value: `${taskName} (${timeStr})`,
+            inline: false,
+          };
+          if (taskFieldIndex >= 0) existingFields[taskFieldIndex] = taskField;
+          else existingFields.push(taskField);
+          embed.setFields(existingFields);
+        });
       } catch (error) {
         console.error('Error updating session message:', error);
       }

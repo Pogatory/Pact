@@ -40,6 +40,7 @@ async function handleJoinedFocusChannel(
     console.log(`🔄 ${userName} rejoined existing session`);
   } else {
     const sessionId = await dbLogSessionStart(userId, userName);
+    await dbRun(getDb(), 'UPDATE sessions SET guild_id = ? WHERE id = ?', [guildId, sessionId]);
     console.log(`✅ ${userName} joined focus session`);
 
     // Auto-associate with a current/upcoming task, or fall back to the most

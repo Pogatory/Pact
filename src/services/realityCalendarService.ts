@@ -1,7 +1,8 @@
-import { getCalendarClient } from './googleAuth';
+import { getCalendarClient, tokenHasScope } from './googleAuth';
 import { getDb } from '../database/db';
 import { dbAll, dbGet, dbRun } from '../database/helpers';
-import { isFeatureEnabled } from '../utils/featureFlags';
+import { getSessionPolicy } from '../utils/config';
+import { formatTimeInTimeZone, getUserTimeZone } from '../utils/timezone';
 
 export interface RealityCalendarRow {
   user_id: string;
@@ -17,8 +18,7 @@ export async function getRealityCalendar(userId: string): Promise<RealityCalenda
 export async function setRealityCalendar(
   userId: string,
   guildId: string,
-  calendarId: string | null,
-  enabled: boolean
+  calendarId: string | null
 ): Promise<void> {
   await dbRun(
     getDb(),
@@ -29,7 +29,7 @@ export async function setRealityCalendar(
        calendar_id = excluded.calendar_id,
        enabled = excluded.enabled,
        updated_at = datetime('now')`,
-    [userId, guildId, calendarId, enabled ? 1 : 0]
+    [userId, guildId, calendarId, calendarId ? 1 : 0]
   );
 }
 
@@ -41,7 +41,7 @@ function formatDuration(minutes: number): string {
 
 /**
  * Write an ended focus session to the user's separately linked reality calendar.
- * No-op unless the realityCalendarEnabled flag is on and a calendar is configured.
+ * Linking a calendar ID is the single switch; unlink to stop writing events.
  */
 export async function createRealityCalendarEvent(
   guildId: string,
@@ -51,11 +51,20 @@ export async function createRealityCalendarEvent(
   durationMinutes: number,
   completionType: string = 'finished'
 ): Promise<void> {
-  if (!(await isFeatureEnabled(userId, 'realityCalendarEnabled'))) return;
   const row = await getRealityCalendar(userId);
-  if (!row || !Number(row.enabled) || !row.calendar_id) return;
+  if (!row?.calendar_id) return;
+
+  const policy = getSessionPolicy();
+  if (durationMinutes < policy.minMinutes || durationMinutes > policy.maxMinutes) {
+    console.log(
+      `⏭️ Skipped reality calendar event for session #${session.id}: ${durationMinutes}m outside session policy ` +
+        `${policy.minMinutes}-${policy.maxMinutes}m`
+    );
+    return;
+  }
 
   const startTime = new Date(session.join_time);
+  const timezone = await getUserTimeZone(userId, guildId);
   const breaks = await dbAll<any>(
     getDb(),
     `SELECT start_time, end_time, break_duration_minutes, reason FROM breaks
@@ -71,9 +80,13 @@ export async function createRealityCalendarEvent(
     const bStart = new Date(brk.start_time).getTime();
     const bEnd = brk.end_time ? new Date(brk.end_time).getTime() : endTime.getTime();
     if (!isFinite(bStart) || !isFinite(bEnd) || bEnd <= bStart) continue;
-    breakMinutes += Math.floor((bEnd - bStart) / 60000);
     const mins = Math.floor((bEnd - bStart) / 60000);
-    breakLines.push(`- ${mins}m${brk.reason ? `: ${brk.reason}` : ''}`);
+    breakMinutes += mins;
+    const startLabel = formatTimeInTimeZone(new Date(bStart), timezone);
+    const endLabel = formatTimeInTimeZone(new Date(bEnd), timezone);
+    breakLines.push(
+      `- Break between ${startLabel} to ${endLabel} (${mins}m)${brk.reason ? `: ${brk.reason}` : ''}`
+    );
   }
 
   const descriptionLines = [
@@ -84,6 +97,12 @@ export async function createRealityCalendarEvent(
     session.task_name ? `Task: ${session.task_name}` : undefined,
     session.completion_note ? `Note: ${session.completion_note}` : undefined,
   ].filter(Boolean) as string[];
+
+  if (!tokenHasScope('https://www.googleapis.com/auth/calendar.events')) {
+    throw new Error(
+      'Google token is missing the calendar.events scope. Run `npm run setup:calendar`, authorize with the new scope, then restart the bot.'
+    );
+  }
 
   const calendar = await getCalendarClient();
   await calendar.events.insert({

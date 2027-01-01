@@ -8,7 +8,7 @@ export type NotificationFeature = 'daily_summary' | 'break_reminder' | 'session'
 export const NOTIFICATION_FEATURES: Array<{ key: NotificationFeature; label: string; description: string }> = [
   { key: 'daily_summary', label: 'Daily summary', description: 'Daily summary and weekly review messages' },
   { key: 'break_reminder', label: 'Break reminders', description: 'Hourly break reminder and break-end pings' },
-  { key: 'session', label: 'Session notices', description: 'Timeout, break and session status messages' },
+  { key: 'session', label: 'Focus interface', description: 'Session start/complete messages and buttons (DM or channel)' },
   { key: 'calendar', label: 'Calendar notices', description: 'Task start reminders and change justifications' },
 ];
 
@@ -38,7 +38,19 @@ async function legacyRoute(userId: string, feature: NotificationFeature): Promis
   return legacyRouteFromSettings(feature, settings);
 }
 
-export async function getNotificationRoute(userId: string, feature: NotificationFeature): Promise<NotificationRoute> {
+function serverDefaultRoute(feature: NotificationFeature, guildId?: string | null): NotificationRoute | null {
+  if (feature !== 'session' || !guildId || guildId === 'dm') return null;
+  const guildConfig = loadConfig().guilds[guildId];
+  if (!guildConfig?.focusInterface) return null;
+  if (guildConfig.focusInterface === 'dm') return { mode: 'dm', channelId: null };
+  return guildConfig.logChannelId ? { mode: 'channel', channelId: guildConfig.logChannelId } : null;
+}
+
+export async function getNotificationRoute(
+  userId: string,
+  feature: NotificationFeature,
+  guildId?: string | null
+): Promise<NotificationRoute> {
   const row = await dbGet<{ mode: string; channel_id?: string | null }>(
     getDb(),
     'SELECT mode, channel_id FROM notification_routes WHERE user_id = ? AND feature = ?',
@@ -47,7 +59,7 @@ export async function getNotificationRoute(userId: string, feature: Notification
   if (row) {
     return { mode: row.mode === 'dm' ? 'dm' : 'channel', channelId: row.channel_id ?? null };
   }
-  return legacyRoute(userId, feature);
+  return serverDefaultRoute(feature, guildId) ?? legacyRoute(userId, feature);
 }
 
 export async function setNotificationRoute(
@@ -68,7 +80,10 @@ export async function setNotificationRoute(
   );
 }
 
-export async function getNotificationRoutes(userId: string): Promise<Record<NotificationFeature, NotificationRoute>> {
+export async function getNotificationRoutes(
+  userId: string,
+  guildId?: string | null
+): Promise<Record<NotificationFeature, NotificationRoute>> {
   const [rows, settings] = await Promise.all([
     dbAll<{ feature: string; mode: string; channel_id?: string | null }>(
       getDb(),
@@ -87,7 +102,7 @@ export async function getNotificationRoutes(userId: string): Promise<Record<Noti
     const row = explicit.get(key);
     routes[key] = row
       ? { mode: row.mode === 'dm' ? 'dm' : 'channel', channelId: row.channel_id ?? null }
-      : legacyRouteFromSettings(key, settings);
+      : serverDefaultRoute(key, guildId) ?? legacyRouteFromSettings(key, settings);
   }
   return routes;
 }
@@ -117,7 +132,7 @@ export async function sendNotification(
   payload: NotificationPayload
 ): Promise<{ sent: boolean; message?: Message }> {
   try {
-    const route = await getNotificationRoute(userId, feature);
+    const route = await getNotificationRoute(userId, feature, guildId);
     const asPayload = (typeof payload === 'string' ? { content: payload } : payload) as any;
 
     if (route.mode === 'dm') {
@@ -161,8 +176,8 @@ export function parseRouteInput(value: string): { mode: 'dm' | 'channel'; channe
   return { mode: 'channel', channel: trimmed };
 }
 
-export async function describeRoutes(userId: string): Promise<string> {
-  const routes = await getNotificationRoutes(userId);
+export async function describeRoutes(userId: string, guildId?: string | null): Promise<string> {
+  const routes = await getNotificationRoutes(userId, guildId);
   return NOTIFICATION_FEATURES.map(({ key, label }) => {
     const route = routes[key];
     const dest = route.mode === 'dm' ? 'DM' : route.channelId ? `<#${route.channelId}>` : 'not configured';

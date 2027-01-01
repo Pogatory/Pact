@@ -6,6 +6,7 @@ import {
   VoiceConnectionStatus,
   createAudioPlayer,
   createAudioResource,
+  entersState,
   joinVoiceChannel,
   type AudioPlayer,
   type VoiceConnection,
@@ -17,12 +18,12 @@ import {
   formatMinutesAsHHMM,
   getHabitByKind,
   getTodayCompletion,
+  isHabitSystemEnabled,
   parseHabitConfig,
   recordHabitOutcome,
   updateHabitConfig,
   type HabitRow,
 } from './customHabitService';
-import { isFeatureEnabled } from '../utils/featureFlags';
 import { evaluateEnvironmentPhoto } from './habitDecisionService';
 import { sendNotification } from './notificationService';
 import { getDateKeyInTimeZone, getMinutesOfDayInTimeZone, getUserTimeZone } from '../utils/timezone';
@@ -50,12 +51,24 @@ export function heartWindowMinutes(config: HeartCoherenceConfig): number {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : DEFAULT_HEART_WINDOW_MINUTES;
 }
 
+async function getPrebuiltHabitAnyStatus(
+  userId: string,
+  guildId: string,
+  kind: string
+): Promise<HabitRow | undefined> {
+  return dbGet<HabitRow>(
+    getDb(),
+    'SELECT * FROM habit_definitions WHERE user_id = ? AND guild_id = ? AND kind = ? LIMIT 1',
+    [userId, guildId, kind]
+  );
+}
+
 export async function enableHeartCoherenceHabit(
   userId: string,
   guildId: string,
   options: { timeMinutes?: number | null; voiceChannelId?: string | null; playMp3?: boolean; windowMinutes?: number } = {}
 ): Promise<HabitRow> {
-  const existing = await getHabitByKind(userId, guildId, HEART_COHERENCE_KIND);
+  const existing = await getPrebuiltHabitAnyStatus(userId, guildId, HEART_COHERENCE_KIND);
   const existingConfig = existing ? (parseHabitConfig(existing) as HeartCoherenceConfig) : {};
   const config: HeartCoherenceConfig = {
     voiceChannelId: options.voiceChannelId ?? existingConfig.voiceChannelId,
@@ -96,7 +109,7 @@ export function envWindowMinutes(config: EnvironmentConfig): number {
 }
 
 export async function enableEnvironmentHabit(userId: string, guildId: string): Promise<HabitRow> {
-  const existing = await getHabitByKind(userId, guildId, ENVIRONMENT_HABIT_KIND);
+  const existing = await getPrebuiltHabitAnyStatus(userId, guildId, ENVIRONMENT_HABIT_KIND);
   const config: EnvironmentConfig = existing ? getEnvConfig(existing) : { mode: 'daily', examples: [] };
   await ensurePrebuiltHabit({
     userId,
@@ -213,35 +226,28 @@ export async function clearEnvironmentExamples(userId: string, guildId: string):
   return true;
 }
 
-// ------------------------------------------------------------------- flag syncing
+// ------------------------------------------------------------------ prebuilt toggles
 
 /**
- * Keep prebuilt habit rows in sync when their feature flag is toggled.
+ * Enable or disable a prebuilt habit row. Available whenever the habit tracker
+ * feature flag is on.
  */
-export async function syncPrebuiltHabitFlag(
+export async function setPrebuiltHabitEnabled(
   userId: string,
   guildId: string,
-  flag: string,
+  kind: string,
   enabled: boolean
 ): Promise<void> {
-  const db = getDb();
-  const kind =
-    flag === 'heartCoherenceEnabled'
-      ? HEART_COHERENCE_KIND
-      : flag === 'environmentHabitEnabled'
-        ? ENVIRONMENT_HABIT_KIND
-        : null;
-  if (!kind) return;
   if (enabled) {
     if (kind === HEART_COHERENCE_KIND) await enableHeartCoherenceHabit(userId, guildId, {});
-    else await enableEnvironmentHabit(userId, guildId);
-  } else {
-    await dbRun(
-      db,
-      "UPDATE habit_definitions SET active = 0, updated_at = datetime('now') WHERE user_id = ? AND guild_id = ? AND kind = ? AND active = 1",
-      [userId, guildId, kind]
-    );
+    else if (kind === ENVIRONMENT_HABIT_KIND) await enableEnvironmentHabit(userId, guildId);
+    return;
   }
+  await dbRun(
+    getDb(),
+    "UPDATE habit_definitions SET active = 0, updated_at = datetime('now') WHERE user_id = ? AND guild_id = ? AND kind = ? AND active = 1",
+    [userId, guildId, kind]
+  );
 }
 
 // ------------------------------------------------------------- environment runtime
@@ -364,7 +370,7 @@ export async function requireEnvPhotoOnSessionStart(
   userId: string
 ): Promise<void> {
   try {
-    if (!(await isFeatureEnabled(userId, 'environmentHabitEnabled'))) return;
+    if (!(await isHabitSystemEnabled(userId))) return;
     const habit = await getEnvironmentHabit(userId, guildId);
     if (!habit) return;
     if (await hasPendingEnvPhoto(userId)) return;
@@ -423,6 +429,7 @@ async function expirePendingEnvPhotos(): Promise<void> {
 export async function handleEnvPhotoMessage(message: Message): Promise<boolean> {
   const userId = message.author.id;
   if (!pendingEnvUsers.has(userId)) return false;
+  if (!(await isHabitSystemEnabled(userId))) return false;
 
   const pending = await getPendingEnvRow(userId);
   if (!pending) {
@@ -518,7 +525,7 @@ export async function handleVoiceJoinForHeartCoherence(
   channelId: string
 ): Promise<boolean> {
   try {
-    if (!(await isFeatureEnabled(userId, 'heartCoherenceEnabled'))) return false;
+    if (!(await isHabitSystemEnabled(userId))) return false;
     const habit = await getHeartCoherenceHabit(userId, guildId);
     if (!habit) return false;
     const config = parseHabitConfig(habit) as HeartCoherenceConfig;
@@ -573,12 +580,26 @@ async function playHeartCoherence(
   const userId = habit.user_id;
   stopPlayback(userId, false);
 
+  const me = guild.members.me ?? (await guild.members.fetchMe().catch(() => null));
+  if (me && channel.permissionsFor(me) && !channel.permissionsFor(me)!.has(['Connect', 'Speak'])) {
+    console.warn(`Missing Connect/Speak permission for heart coherence in ${channel.id}`);
+    await sendNotification(
+      guild.client,
+      guild.id,
+      userId,
+      'session',
+      `❌ I cannot play the heart coherence mp3 in <#${channel.id}> — I need Connect and Speak permissions there.`
+    ).catch(() => undefined);
+    return;
+  }
+
   const connection = joinVoiceChannel({
     channelId: channel.id,
     guildId: guild.id,
     adapterCreator: guild.voiceAdapterCreator,
   });
   const player = createAudioPlayer();
+
   let resource;
   try {
     resource = createAudioResource(HEART_COHERENCE_MP3);
@@ -600,23 +621,68 @@ async function playHeartCoherence(
   };
   activePlaybacks.set(userId, playback);
 
-  const finish = () => {
+  const finish = (reason: string) => {
     if (playback.finished) return;
     playback.finished = true;
     activePlaybacks.delete(userId);
-    connection.destroy();
+    console.log(`🎵 Heart coherence playback finished for ${userId} (${reason})`);
+    try {
+      connection.destroy();
+    } catch {
+      // Already destroyed.
+    }
     void recordHabitOutcome({ habit, dateKey, onTime });
   };
 
-  connection.subscribe(player);
-  player.play(resource);
-
-  player.on(AudioPlayerStatus.Idle, finish);
+  connection.on('error', error => {
+    console.error('Heart coherence voice connection error:', error);
+  });
   player.on('error', error => {
     console.error('Heart coherence playback error:', error);
-    finish();
+    finish('player error');
   });
-  connection.on(VoiceConnectionStatus.Disconnected, finish);
+  player.on(AudioPlayerStatus.Idle, () => finish('mp3 ended'));
+  connection.on(VoiceConnectionStatus.Disconnected, () => {
+    if (activePlaybacks.get(userId) === playback) stopPlayback(userId, true);
+  });
+
+  try {
+    await entersState(connection, VoiceConnectionStatus.Ready, 15_000);
+  } catch (error) {
+    if (activePlaybacks.get(userId) !== playback) {
+      return; // User left while the bot was connecting.
+    }
+    console.error('Heart coherence voice connection did not become ready:', error);
+    activePlaybacks.delete(userId);
+    try {
+      connection.destroy();
+    } catch {
+      // Already destroyed.
+    }
+    await sendNotification(
+      guild.client,
+      guild.id,
+      userId,
+      'session',
+      '❌ Could not connect to the voice channel to play the heart coherence mp3.'
+    ).catch(() => undefined);
+    return;
+  }
+
+  // User may have left while the bot was connecting.
+  if (activePlaybacks.get(userId) !== playback) {
+    try {
+      connection.destroy();
+    } catch {
+      // Already destroyed.
+    }
+    return;
+  }
+
+  connection.subscribe(player);
+  player.play(resource);
+  console.log(`🎵 Heart coherence playback started for ${userId} in channel ${channel.id}`);
+
   await sendNotification(
     guild.client,
     guild.id,
@@ -675,7 +741,7 @@ async function checkHeartCoherenceReminders(client: Client): Promise<void> {
       getDb(),
       `SELECT hd.* FROM habit_definitions hd
        JOIN user_feature_flags ff
-         ON ff.user_id = hd.user_id AND ff.feature = 'heartCoherenceEnabled' AND ff.enabled = 1
+         ON ff.user_id = hd.user_id AND ff.feature = 'habitTrackingEnabled' AND ff.enabled = 1
        WHERE hd.active = 1 AND hd.kind = ?`,
       [HEART_COHERENCE_KIND]
     );

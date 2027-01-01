@@ -24,7 +24,7 @@ import {
   getTimeZoneParts,
   getUserTimeZone,
 } from '../utils/timezone';
-import { sendNotification, type NotificationFeature } from './notificationService';
+import { getNotificationRoute, sendNotification, type NotificationFeature } from './notificationService';
 import { createRealityCalendarEvent } from './realityCalendarService';
 
 type CompletionType = 'finished' | 'stopped' | 'break' | 'timeout';
@@ -99,6 +99,70 @@ async function getTextChannel(
   return null;
 }
 
+interface FocusDestination {
+  isDm: boolean;
+  key: string;
+  channel?: TextChannel;
+  dm?: any;
+}
+
+async function getDestinationByKey(
+  client: Client,
+  guildId: string,
+  userId: string,
+  key: string
+): Promise<FocusDestination | null> {
+  if (key === 'dm') {
+    try {
+      const user = await client.users.fetch(userId);
+      const dm = user.dmChannel ?? (await user.createDM());
+      return { isDm: true, key: 'dm', dm };
+    } catch {
+      return null;
+    }
+  }
+  const channel = await getTextChannel(client, guildId, key);
+  return channel ? { isDm: false, key: channel.id, channel } : null;
+}
+
+async function resolveFocusDestination(
+  client: Client,
+  guildId: string,
+  userId: string
+): Promise<FocusDestination | null> {
+  const route = await getNotificationRoute(userId, 'session', guildId);
+  if (route.mode === 'dm') {
+    const dm = await getDestinationByKey(client, guildId, userId, 'dm');
+    if (dm) return dm;
+  } else if (route.channelId) {
+    const channel = await getDestinationByKey(client, guildId, userId, route.channelId);
+    if (channel) return channel;
+  }
+  const logChannelId = loadConfig().guilds[guildId]?.logChannelId;
+  if (!logChannelId) return null;
+  return getDestinationByKey(client, guildId, userId, logChannelId);
+}
+
+async function getStoredDestination(
+  client: Client,
+  guildId: string,
+  session: any
+): Promise<FocusDestination | null> {
+  if (session.log_channel_id) {
+    const stored = await getDestinationByKey(client, guildId, session.user_id, session.log_channel_id);
+    if (stored) return stored;
+  }
+  return resolveFocusDestination(client, guildId, session.user_id);
+}
+
+function sendToDestination(dest: FocusDestination, payload: any): Promise<any> {
+  return dest.isDm ? dest.dm.send(payload) : dest.channel!.send(payload);
+}
+
+function fetchDestinationMessage(dest: FocusDestination, messageId: string): Promise<any> {
+  return dest.isDm ? dest.dm.messages.fetch(messageId) : dest.channel!.messages.fetch(messageId);
+}
+
 /**
  * Post session start embed to log channel
  */
@@ -110,13 +174,6 @@ export async function logSessionStart(
   sessionId: number
 ): Promise<void> {
   try {
-    const config = loadConfig();
-    const guildConfig = config.guilds[guildId];
-    if (!guildConfig?.logChannelId) return;
-
-    const logChannel = await getTextChannel(client, guildId, guildConfig.logChannelId);
-    if (!logChannel) return;
-
     const db = getDb();
     const session = await dbGet<any>(db, 'SELECT * FROM sessions WHERE id = ?', [sessionId]);
 
@@ -162,11 +219,42 @@ export async function logSessionStart(
         .setStyle(ButtonStyle.Secondary)
     );
 
-    const message = await logChannel.send({ content: `<@${userId}>`, embeds: [embed], components: [row] });
-    sessionMessages.set(userId, message.id);
-    await dbRun(db, 'UPDATE sessions SET log_message_id = ? WHERE id = ?', [message.id, sessionId]);
+    let dest = await resolveFocusDestination(client, guildId, userId);
+    let message: any = null;
+    if (dest) {
+      try {
+        message = await sendToDestination(dest, {
+          content: dest.isDm ? undefined : `<@${userId}>`,
+          embeds: [embed],
+          components: [row],
+        });
+      } catch (error) {
+        if (dest.isDm) {
+          console.warn(`Failed to DM session start to ${userId}, falling back to log channel:`, error);
+          const logChannelId = loadConfig().guilds[guildId]?.logChannelId;
+          dest = logChannelId ? await getDestinationByKey(client, guildId, userId, logChannelId) : null;
+          if (dest) {
+            message = await sendToDestination(dest, {
+              content: `<@${userId}>`,
+              embeds: [embed],
+              components: [row],
+            });
+          }
+        } else {
+          throw error;
+        }
+      }
+    }
+    if (!dest || !message) return;
 
-    console.log(`📋 Logged session start for ${userName} (ID: ${sessionId})`);
+    sessionMessages.set(userId, message.id);
+    await dbRun(db, 'UPDATE sessions SET log_message_id = ?, log_channel_id = ? WHERE id = ?', [
+      message.id,
+      dest.key,
+      sessionId,
+    ]);
+
+    console.log(`📋 Logged session start for ${userName} (ID: ${sessionId}) to ${dest.isDm ? 'DM' : dest.key}`);
   } catch (error) {
     console.error('Error logging session start:', error);
   }
@@ -616,6 +704,7 @@ export async function completeSession(
       return null;
     }
 
+    const effectiveGuildId = session.guild_id || guildId;
     const now = new Date();
     const duration = await getEffectiveSessionDurationMinutes(
       userId,
@@ -649,10 +738,10 @@ export async function completeSession(
       await dbRun(db, 'UPDATE sessions SET timeout_reviewed = 0 WHERE id = ?', [session.id]);
     }
 
-    const discardNote = await discardIfInvalid(session.id, duration, guildId);
+    const discardNote = await discardIfInvalid(session.id, duration, effectiveGuildId);
 
     // Clear any pending timeouts
-    cancelSessionTimeout(guildId, userId);
+    cancelSessionTimeout(effectiveGuildId, userId);
 
     // If the user completes the session while a break is still open, close it.
     const activeBreak = await getActiveBreak(userId);
@@ -661,22 +750,22 @@ export async function completeSession(
       breakEnd.setMinutes(breakEnd.getMinutes() + activeBreak.break_duration_minutes);
       const returnedOnTime = now <= new Date(breakEnd.getTime() + 5 * 60 * 1000);
       await logBreakEnd(userId, returnedOnTime).catch(() => undefined);
-      cancelBreakTimeout(guildId, userId);
+      cancelBreakTimeout(effectiveGuildId, userId);
     }
 
     const sessionWithNote = { ...session, completion_note: normalizedNote };
-    await updateSessionEmbed(client, guildId, sessionWithNote, duration, completionType, imageUrl, discardNote ?? undefined);
+    await updateSessionEmbed(client, effectiveGuildId, sessionWithNote, duration, completionType, imageUrl, discardNote ?? undefined);
 
     if (!discardNote) {
       if (completionType === 'finished') {
-        await checkAllTasksCompleted(client, guildId, userId);
+        await checkAllTasksCompleted(client, effectiveGuildId, userId);
       }
-      await createRealityCalendarEvent(guildId, userId, session, now, duration, completionType).catch(error => {
+      await createRealityCalendarEvent(effectiveGuildId, userId, session, now, duration, completionType).catch(error => {
         console.error('Error creating reality calendar event:', error);
       });
-      if (guildId === 'dm') {
-        const embed = await buildSessionEmbed(guildId, sessionWithNote, duration, completionType, imageUrl);
-        await sendNotification(client, guildId, userId, 'session', { embeds: [embed] });
+      if (effectiveGuildId === 'dm') {
+        const embed = await buildSessionEmbed(effectiveGuildId, sessionWithNote, duration, completionType, imageUrl);
+        await sendNotification(client, effectiveGuildId, userId, 'session', { embeds: [embed] });
       }
     }
 
@@ -705,16 +794,13 @@ async function postSessionSummary(
   note?: string
 ): Promise<void> {
   try {
-    const guildConfig = loadConfig().guilds[guildId];
-    if (!guildConfig?.logChannelId) return;
-
-    const logChannel = await getTextChannel(client, guildId, guildConfig.logChannelId);
-    if (!logChannel) return;
+    const dest = await getStoredDestination(client, guildId, session);
+    if (!dest) return;
 
     // Remove buttons from original message if it still exists
     if (session.log_message_id) {
       try {
-        const originalMessage = await logChannel.messages.fetch(session.log_message_id);
+        const originalMessage = await fetchDestinationMessage(dest, session.log_message_id);
         await originalMessage.edit({ components: [] });
       } catch {
         // Original message may have been deleted.
@@ -722,7 +808,7 @@ async function postSessionSummary(
     }
 
     const embed = await buildSessionEmbed(guildId, session, duration, completionType, imageUrl, note);
-    await logChannel.send({ embeds: [embed] });
+    await sendToDestination(dest, { embeds: [embed] });
     sessionMessages.delete(session.user_id);
 
     console.log(`📊 Posted session summary for ${session.user_name} (${completionType})`);
@@ -744,19 +830,19 @@ async function updateSessionEmbed(
   note?: string
 ): Promise<void> {
   try {
-    const guildConfig = loadConfig().guilds[guildId];
-    if (!guildConfig?.logChannelId) return;
-
-    const logChannel = await getTextChannel(client, guildId, guildConfig.logChannelId);
-    if (!logChannel) return;
-
     if (!session.log_message_id) {
       await postSessionSummary(client, guildId, session, duration, completionType, imageUrl, note);
       return;
     }
 
+    const dest = await getStoredDestination(client, guildId, session);
+    if (!dest) {
+      await postSessionSummary(client, guildId, session, duration, completionType, imageUrl, note);
+      return;
+    }
+
     try {
-      const message = await logChannel.messages.fetch(session.log_message_id);
+      const message = await fetchDestinationMessage(dest, session.log_message_id);
       if (!message) {
         await postSessionSummary(client, guildId, session, duration, completionType, imageUrl, note);
         return;
@@ -773,6 +859,25 @@ async function updateSessionEmbed(
   } catch (error) {
     console.error('Error updating session embed:', error);
   }
+}
+
+/**
+ * Edit the original session log message from any destination (DM or channel).
+ */
+export async function updateSessionLogMessage(
+  client: Client,
+  guildId: string,
+  session: any,
+  mutate: (embed: EmbedBuilder) => void
+): Promise<void> {
+  if (!session.log_message_id) return;
+  const dest = await getStoredDestination(client, guildId || session.guild_id || 'dm', session);
+  if (!dest) return;
+  const message = await fetchDestinationMessage(dest, session.log_message_id);
+  if (!message?.embeds?.length) return;
+  const embed = EmbedBuilder.from(message.embeds[0]);
+  mutate(embed);
+  await message.edit({ embeds: [embed] });
 }
 
 /**
@@ -810,7 +915,7 @@ export function scheduleSessionTimeout(
       }
 
       const guildConfig = loadConfig().guilds[guildId];
-      if (!guildConfig?.logChannelId) return;
+      if (!guildConfig) return;
 
       const guild = client.guilds.cache.get(guildId);
       if (!guild) return;
@@ -832,10 +937,11 @@ export function scheduleSessionTimeout(
         return;
       }
 
-      const logChannel = await getTextChannel(client, guildId, guildConfig.logChannelId);
-      if (!logChannel) return;
-
-      await logChannel.send(
+      await sendNotification(
+        client,
+        guildId,
+        userId,
+        'session',
         `⚠️ <@${userId}> You left the focus session. Please mark your session status within 5 minutes:\n` +
         `• Use \`/finish\` if you completed your task\n` +
         `• Use the ☕ **Break** button on your session log message if you're taking a break\n` +
@@ -907,17 +1013,17 @@ async function setBreakStatusField(
   userId: string,
   value: string
 ): Promise<void> {
-  const guildConfig = loadConfig().guilds[guildId];
-  if (!guildConfig?.logChannelId) return;
-
-  const logChannel = await getTextChannel(client, guildId, guildConfig.logChannelId);
-  if (!logChannel) return;
-
-  const messageId = sessionMessages.get(userId);
-  if (!messageId) return;
+  const session = await dbGet<any>(
+    getDb(),
+    'SELECT * FROM sessions WHERE user_id = ? AND leave_time IS NULL ORDER BY join_time DESC LIMIT 1',
+    [userId]
+  );
+  if (!session?.log_message_id) return;
 
   try {
-    const message = await logChannel.messages.fetch(messageId);
+    const dest = await getStoredDestination(client, guildId, session);
+    if (!dest) return;
+    const message = await fetchDestinationMessage(dest, session.log_message_id);
     const embed = message.embeds[0];
     if (!embed) return;
 
@@ -1006,7 +1112,7 @@ export function scheduleBreakEnd(
         return;
       }
       const guildConfig = loadConfig().guilds[guildId];
-      if (!guildConfig?.logChannelId) return;
+      if (!guildConfig) return;
 
       const guild = client.guilds.cache.get(guildId);
       if (!guild) return;
@@ -1042,13 +1148,10 @@ export function scheduleBreakEnd(
         return;
       }
       const guildConfig = loadConfig().guilds[guildId];
-      if (!guildConfig?.logChannelId) return;
+      if (!guildConfig) return;
 
       const guild = client.guilds.cache.get(guildId);
       if (!guild) return;
-
-      const logChannel = await getTextChannel(client, guildId, guildConfig.logChannelId);
-      if (!logChannel) return;
 
       let member = guild.members.cache.get(userId);
       if (!member) {
@@ -1061,7 +1164,7 @@ export function scheduleBreakEnd(
       const voiceChannel = member?.voice.channel;
 
       if (!voiceChannel || voiceChannel.id !== guildConfig.voiceChannelId) {
-        await logChannel.send(`⚠️ <@${userId}> did not return from break. Session timed out.`);
+        await sendNotification(client, guildId, userId, 'session', `⚠️ <@${userId}> did not return from break. Session timed out.`);
         // Close the open break record too, so it doesn't stay active forever.
         await logBreakEnd(userId, false).catch(() => undefined);
         await completeSession(client, guildId, userId, userName, 'timeout');

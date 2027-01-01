@@ -34,13 +34,15 @@ import {
   clearEnvironmentExamples,
   describeHeartCoherence,
   enableHeartCoherenceHabit,
+  ENVIRONMENT_HABIT_KIND,
   envWindowMinutes,
   getEnvironmentHabit,
   getHeartCoherenceHabit,
+  HEART_COHERENCE_KIND,
   setEnvironmentMode,
   setEnvironmentWindow,
+  setPrebuiltHabitEnabled,
   startEnvExampleCapture,
-  syncPrebuiltHabitFlag,
 } from '../services/prebuiltHabitService';
 import { parseHabitConfig, parseHHMMToMinutes } from '../services/customHabitService';
 
@@ -54,8 +56,6 @@ const textField = (id: string, label: string, required = false, value?: string) 
   new ActionRowBuilder<TextInputBuilder>().addComponents(
     buildTextInput({ id, label, required, value, style: TextInputStyle.Short })
   );
-
-const PREBUILT_FLAGS = new Set<string>(['heartCoherenceEnabled', 'environmentHabitEnabled']);
 
 async function getUserSettings(userId: string) {
   return dbGet<any>(getDb(), 'SELECT * FROM user_settings WHERE user_id = ?', [userId]);
@@ -116,7 +116,7 @@ export async function buildSettingsPage(
   if (safePage === 0) {
     const breakReminderEnabled =
       settings?.break_reminder_enabled === undefined ? true : Boolean(Number(settings.break_reminder_enabled));
-    const routes = await getNotificationRoutes(userId);
+    const routes = await getNotificationRoutes(userId, interaction.guildId ?? settings?.guild_id ?? null);
     const routeSummary = NOTIFICATION_FEATURES.map(({ key, label }) => {
       const route = routes[key];
       return `${label}: ${route.mode === 'dm' ? 'DM' : route.channelId ? `<#${route.channelId}>` : 'not set'}`;
@@ -159,18 +159,16 @@ export async function buildSettingsPage(
     const env = await getEnvironmentHabit(userId, interaction.guildId ?? settings?.guild_id ?? '');
     const envConfig = env ? parseHabitConfig(env) : null;
     const prebuiltLines: string[] = [];
-    if (flags.heartCoherenceEnabled) {
+    if (flags.habitTrackingEnabled) {
       prebuiltLines.push(
-        `**Heart coherence**: ${heart ? describeHeartCoherence(heart) : 'not configured yet — use the Heart coherence button'}`
+        `**Heart coherence**: ${heart ? describeHeartCoherence(heart) : 'off — toggle it in the prebuilt habits dropdown'}`
       );
-    }
-    if (flags.environmentHabitEnabled) {
       prebuiltLines.push(
         `**Environment optimization**: ${
           env
             ? `Mode: ${envConfig?.mode === 'every' ? 'every session' : 'first session of the day'} • ` +
               `Examples: ${(envConfig?.examples ?? []).length} • Window: ${envWindowMinutes((envConfig as any) ?? { mode: 'daily', examples: [] })}m`
-            : 'not configured yet'
+            : 'off — toggle it in the prebuilt habits dropdown'
         }`
       );
     }
@@ -181,7 +179,7 @@ export async function buildSettingsPage(
         FEATURE_FLAGS.map(flag => `${flags[flag.name] ? '✅' : '⛔'} **${flag.label}** — ${flag.description}`).join('\n') +
           '\n\nSelect the flags you want enabled in the dropdown below.' +
           (prebuiltLines.length ? `\n\n${prebuiltLines.join('\n')}` : '') +
-          '\n\n_Prebuilt habits are created per server; enable those flags inside your server._'
+          '\n\n_Prebuilt habits are per server and available when the Habit tracker flag is enabled._'
       )
       .setFooter({ text: `Page 2 / ${PAGE_COUNT} • /settings` });
   } else {
@@ -205,9 +203,7 @@ export async function buildSettingsPage(
         },
         {
           name: 'Reality calendar',
-          value: reality?.calendar_id
-            ? `${Number(reality.enabled) ? 'On' : 'Off'} — \`${reality.calendar_id}\``
-            : 'not linked',
+          value: reality?.calendar_id ? `\`${reality.calendar_id}\`` : 'not linked',
         }
       )
       .setFooter({ text: `Page 3 / ${PAGE_COUNT} • /settings` });
@@ -232,6 +228,34 @@ export async function buildSettingsPage(
           )
       )
     );
+    if (flags.habitTrackingEnabled) {
+      const guildId = interaction.guildId ?? settings?.guild_id ?? '';
+      const heart = await getHeartCoherenceHabit(userId, guildId);
+      const env = await getEnvironmentHabit(userId, guildId);
+      rows.push(
+        new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+          new StringSelectMenuBuilder()
+            .setCustomId('settings_prebuilt_select')
+            .setPlaceholder('Select enabled prebuilt habits')
+            .setMinValues(0)
+            .setMaxValues(2)
+            .addOptions(
+              {
+                label: clip(`${heart ? '✅' : '⛔'} Heart coherence`, 100),
+                description: clip('Voice-channel heart coherence session with mp3', 100),
+                value: HEART_COHERENCE_KIND,
+                default: Boolean(heart),
+              },
+              {
+                label: clip(`${env ? '✅' : '⛔'} Environment optimization`, 100),
+                description: clip('Photo check of your workspace before sessions', 100),
+                value: ENVIRONMENT_HABIT_KIND,
+                default: Boolean(env),
+              }
+            )
+        )
+      );
+    }
   }
 
   rows.push(
@@ -258,16 +282,21 @@ export async function buildSettingsPage(
   } else if (safePage === 1) {
     const flags = await getUserFeatureFlags(userId);
     const prebuiltButtons: ButtonBuilder[] = [];
-    if (flags.heartCoherenceEnabled) {
-      prebuiltButtons.push(
-        new ButtonBuilder().setCustomId('settings_edit_heart').setLabel('Heart coherence').setStyle(ButtonStyle.Primary)
-      );
-    }
-    if (flags.environmentHabitEnabled) {
-      prebuiltButtons.push(
-        new ButtonBuilder().setCustomId('settings_edit_env').setLabel('Environment').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('settings_add_env_example').setLabel('Add example photo').setStyle(ButtonStyle.Success)
-      );
+    if (flags.habitTrackingEnabled) {
+      const guildId = interaction.guildId ?? settings?.guild_id ?? '';
+      const heart = await getHeartCoherenceHabit(userId, guildId);
+      const env = await getEnvironmentHabit(userId, guildId);
+      if (heart) {
+        prebuiltButtons.push(
+          new ButtonBuilder().setCustomId('settings_edit_heart').setLabel('Heart coherence').setStyle(ButtonStyle.Primary)
+        );
+      }
+      if (env) {
+        prebuiltButtons.push(
+          new ButtonBuilder().setCustomId('settings_edit_env').setLabel('Environment').setStyle(ButtonStyle.Primary),
+          new ButtonBuilder().setCustomId('settings_add_env_example').setLabel('Add example photo').setStyle(ButtonStyle.Success)
+        );
+      }
     }
     if (prebuiltButtons.length) {
       rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...prebuiltButtons));
@@ -295,6 +324,11 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
   if (interaction.customId === 'settings_add_env_example') {
     if (!interaction.guildId) {
       await interaction.reply({ content: '❌ Use this in a server.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const flags = await getUserFeatureFlags(userId);
+    if (!flags.habitTrackingEnabled || !(await getEnvironmentHabit(userId, interaction.guildId))) {
+      await interaction.reply({ content: '❌ Enable the **Habit tracker** flag and the Environment optimization habit first.', flags: MessageFlags.Ephemeral });
       return;
     }
     await startEnvExampleCapture(userId, interaction.guildId);
@@ -329,7 +363,7 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
       textField('stdev_multiplier', 'Productivity stdev multiplier (default 1)', false, String(settings?.productivity_threshold_stdev_multiplier ?? 1))
     );
   } else if (interaction.customId === 'settings_edit_delivery') {
-    const routes = await getNotificationRoutes(userId);
+    const routes = await getNotificationRoutes(userId, interaction.guildId ?? settings?.guild_id ?? null);
     const current = (key: NotificationFeature) => {
       const route = routes[key];
       return route.mode === 'dm' ? 'dm' : route.channelId ?? '';
@@ -338,7 +372,7 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
     modal.addComponents(
       textField('daily_summary', 'Daily summary: dm or channel/thread', false, current('daily_summary')),
       textField('break_reminder', 'Break reminders: dm or channel/thread', false, current('break_reminder')),
-      textField('session', 'Session notices: dm or channel/thread', false, current('session')),
+      textField('session', 'Focus interface: dm or channel/thread', false, current('session')),
       textField('calendar', 'Calendar notices: dm or channel/thread', false, current('calendar'))
     );
   } else if (interaction.customId === 'settings_edit_notion') {
@@ -353,8 +387,7 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
     const reality = await getRealityCalendar(userId);
     modal.setCustomId('settings_reality_modal').setTitle('Reality Calendar');
     modal.addComponents(
-      textField('calendar_id', 'Calendar ID (blank to unlink)', false, reality?.calendar_id ?? ''),
-      textField('enabled', 'Enabled (true/false)', false, reality?.calendar_id ? String(Boolean(Number(reality.enabled))) : 'true')
+      textField('calendar_id', 'Calendar ID (blank to unlink)', false, reality?.calendar_id ?? '')
     );
   } else if (interaction.customId === 'settings_edit_heart') {
     const guildId = interaction.guildId ?? settings?.guild_id;
@@ -386,20 +419,28 @@ export async function handleSettingsButton(interaction: ButtonInteraction): Prom
 }
 
 export async function handleSettingsSelectMenu(interaction: StringSelectMenuInteraction): Promise<void> {
-  if (interaction.customId !== 'settings_flags_select') return;
+  if (interaction.customId !== 'settings_flags_select' && interaction.customId !== 'settings_prebuilt_select') return;
   const userId = interaction.user.id;
   const selected = new Set(interaction.values);
-  const flags = await getUserFeatureFlags(userId);
   const settings = await getUserSettings(userId);
   const guildId = interaction.guildId ?? settings?.guild_id ?? null;
 
+  if (interaction.customId === 'settings_prebuilt_select') {
+    if (!guildId) {
+      await interaction.reply({ content: '❌ Prebuilt habits are configured inside a server.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    await setPrebuiltHabitEnabled(userId, guildId, HEART_COHERENCE_KIND, selected.has(HEART_COHERENCE_KIND));
+    await setPrebuiltHabitEnabled(userId, guildId, ENVIRONMENT_HABIT_KIND, selected.has(ENVIRONMENT_HABIT_KIND));
+    await interaction.update(await buildSettingsPage(interaction, userId, 1));
+    return;
+  }
+
+  const flags = await getUserFeatureFlags(userId);
   for (const flag of FEATURE_FLAGS) {
     const next = selected.has(flag.name);
     if (next === flags[flag.name]) continue;
     await setFeatureEnabled(userId, flag.name, next);
-    if (PREBUILT_FLAGS.has(flag.name) && guildId) {
-      await syncPrebuiltHabitFlag(userId, guildId, flag.name, next);
-    }
   }
   await interaction.update(await buildSettingsPage(interaction, userId, 1));
 }
@@ -569,16 +610,10 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
 
   if (interaction.customId === 'settings_reality_modal') {
     const calendarId = field('calendar_id');
-    const enabledRaw = field('enabled').toLowerCase();
-    if (enabledRaw && enabledRaw !== 'true' && enabledRaw !== 'false') {
-      await interaction.reply({ content: '❌ Enabled must be `true` or `false`.', flags: MessageFlags.Ephemeral });
-      return;
-    }
-    const enabled = enabledRaw ? enabledRaw === 'true' : true;
-    await setRealityCalendar(userId, guildId ?? 'dm', calendarId || null, enabled && Boolean(calendarId));
+    await setRealityCalendar(userId, guildId ?? 'dm', calendarId || null);
     await interaction.reply({
       content: calendarId
-        ? `✅ Reality calendar set to \`${calendarId}\` (${enabled ? 'on' : 'off'}).`
+        ? `✅ Reality calendar set to \`${calendarId}\`.`
         : '✅ Reality calendar unlinked.',
       flags: MessageFlags.Ephemeral,
     });
@@ -591,8 +626,8 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
       return;
     }
     const flags = await getUserFeatureFlags(userId);
-    if (!flags.heartCoherenceEnabled) {
-      await interaction.reply({ content: '❌ Enable the Heart coherence habit flag first.', flags: MessageFlags.Ephemeral });
+    if (!flags.habitTrackingEnabled) {
+      await interaction.reply({ content: '❌ Enable the Habit tracker flag first.', flags: MessageFlags.Ephemeral });
       return;
     }
     const timeMinutes = parseHHMMToMinutes(field('time'));
@@ -632,8 +667,8 @@ export async function handleSettingsModal(interaction: ModalSubmitInteraction): 
       return;
     }
     const flags = await getUserFeatureFlags(userId);
-    if (!flags.environmentHabitEnabled) {
-      await interaction.reply({ content: '❌ Enable the Environment optimization habit flag first.', flags: MessageFlags.Ephemeral });
+    if (!flags.habitTrackingEnabled) {
+      await interaction.reply({ content: '❌ Enable the Habit tracker flag first.', flags: MessageFlags.Ephemeral });
       return;
     }
     const modeRaw = field('mode').toLowerCase();

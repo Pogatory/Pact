@@ -14,6 +14,7 @@ async function finish(code: string): Promise<void> {
   await getTokenFromCode(code.trim());
   console.log('\n✅ Authorization successful!');
   console.log('📝 Token saved to token.json');
+  console.log('\n⚠️  Restart the bot if it is already running so it reloads the new token.');
   console.log('\n🎉 You can now use Google Calendar features in your bot!');
 }
 

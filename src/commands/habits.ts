@@ -87,7 +87,14 @@ export async function buildHabitsPanel(userId: string, guildId: string): Promise
 
 export async function handleHabitsButton(interaction: ButtonInteraction): Promise<void> {
   const userId = interaction.user.id;
-  const guildId = interaction.guildId!;
+  const guildId = interaction.guildId;
+  if (!guildId || !(await isHabitSystemEnabled(userId, guildId))) {
+    await interaction.reply({
+      content: 'Habit tracker is disabled. Enable the **Habit tracker** flag in `/settings`.',
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
   if (interaction.customId === 'habits_refresh') {
     await interaction.update(await buildHabitsPanel(userId, guildId));
     return;
@@ -224,7 +231,7 @@ export async function handleHabitsModal(interaction: ModalSubmitInteraction): Pr
 }
 
 export async function autocomplete(interaction: AutocompleteInteraction): Promise<void> {
-  if (!interaction.guildId) {
+  if (!interaction.guildId || !(await isHabitSystemEnabled(interaction.user.id, interaction.guildId))) {
     await interaction.respond([]).catch(() => undefined);
     return;
   }
@@ -241,6 +248,13 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   try {
     if (!interaction.guildId) {
       await interaction.reply({ content: 'This command can only be used in a server.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    if (!(await isHabitSystemEnabled(interaction.user.id, interaction.guildId))) {
+      await interaction.reply({
+        content: 'Habit tracker is disabled. Enable the **Habit tracker** flag in `/settings`.',
+        flags: MessageFlags.Ephemeral,
+      });
       return;
     }
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });

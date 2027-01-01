@@ -13,6 +13,7 @@ import {
   cancelSessionTimeout,
   completeSession,
   getEffectiveSessionDurationMinutes,
+  updateSessionLogMessage,
 } from '../services/sessionService';
 import { loadConfig } from '../utils/config';
 import { getUserTasks } from '../services/taskService';
@@ -365,21 +366,9 @@ export async function handleUpload(
 
   if (session.log_message_id) {
     try {
-      const guildConfig = loadConfig().guilds[guildId];
-      const logChannelId = guildConfig?.logChannelId;
-      if (logChannelId && interaction.guild) {
-        let channel: any = interaction.guild.channels.cache.get(logChannelId);
-        if (!channel) {
-          channel = await interaction.guild.channels.fetch(logChannelId).catch(() => null);
-        }
-        if (channel?.isTextBased() && 'messages' in channel) {
-          const message = await channel.messages.fetch(session.log_message_id);
-          if (message.embeds.length > 0) {
-            const updatedEmbed = EmbedBuilder.from(message.embeds[0]).setImage(attachment.url);
-            await message.edit({ embeds: [updatedEmbed] });
-          }
-        }
-      }
+      await updateSessionLogMessage(interaction.client, guildId, session, embed => {
+        embed.setImage(attachment.url);
+      });
     } catch (error) {
       console.error('Error updating log message with image:', error);
     }
@@ -472,34 +461,22 @@ async function handleModify(
 
   // Best-effort update of the original session log embed.
   try {
-    const logChannelId = loadConfig().guilds[guildId]?.logChannelId;
-    if (session.log_message_id && logChannelId && interaction.guild) {
-      let logChannel: any = interaction.guild.channels.cache.get(logChannelId);
-      if (!logChannel) {
-        logChannel = await interaction.guild.channels.fetch(logChannelId).catch(() => null);
+    await updateSessionLogMessage(interaction.client, guildId, session, embed => {
+      const fields = embed.data.fields || [];
+      const durationIdx = fields.findIndex((f: any) => f.name === '⏱️ Duration');
+      if (durationIdx >= 0) {
+        fields[durationIdx] = { name: '⏱️ Duration', value: formatDurationLabel(newDuration), inline: true };
       }
-      if (logChannel?.isTextBased() && 'messages' in logChannel) {
-        const message = await logChannel.messages.fetch(session.log_message_id);
-        if (message.embeds.length > 0) {
-          const embed = EmbedBuilder.from(message.embeds[0]);
-          const fields = embed.data.fields || [];
-          const durationIdx = fields.findIndex((f: any) => f.name === '⏱️ Duration');
-          if (durationIdx >= 0) {
-            fields[durationIdx] = { name: '⏱️ Duration', value: formatDurationLabel(newDuration), inline: true };
-          }
-          const endedIdx = fields.findIndex((f: any) => f.name === '🕐 Ended');
-          if (endedIdx >= 0) {
-            fields[endedIdx] = {
-              name: '🕐 Ended',
-              value: `<t:${Math.floor(newEndTime.getTime() / 1000)}:t>`,
-              inline: true,
-            };
-          }
-          embed.setFields(fields);
-          await message.edit({ embeds: [embed] });
-        }
+      const endedIdx = fields.findIndex((f: any) => f.name === '🕐 Ended');
+      if (endedIdx >= 0) {
+        fields[endedIdx] = {
+          name: '🕐 Ended',
+          value: `<t:${Math.floor(newEndTime.getTime() / 1000)}:t>`,
+          inline: true,
+        };
       }
-    }
+      embed.setFields(fields);
+    });
   } catch (error) {
     console.error('Error updating session log embed after modify:', error);
   }
